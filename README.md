@@ -36,9 +36,20 @@ Text(
 
 Use one transition per text. For a formatted string in a locale different from the system format locale, the explicit overload accepts `locale = Locale.US` (or another locale). The library does not format numbers for you: it accepts the final string.
 
+Both the adapter and explicit bridge accept an optional format locale and an optional direction override (`countsDown = true` or `false`). Omit both for automatic direction and the system format locale.
+
+```kotlin
+Text(
+    text = "1.234,50 €",
+    modifier = Modifier.animateNumericText(locale = Locale.ITALY),
+)
+```
+
+The modifier alone on stock AndroidX Text remains unsupported: Compose exposes its shaped layout via the Text composable's `onTextLayout` callback, not a public draw-node traversal API. The adapter keeps the actual native text renderer and semantics. The explicit bridge should be placed after layout-changing modifiers so its draw coordinates match the text layout.
+
 ## Run
 
-Requirements: JDK 17, Android SDK 35, Gradle 8.9, Python 3. The project intentionally does not include Gradle wrapper binaries or an APK. Install Gradle 8.9 or use Android Studio with that Gradle distribution.
+Requirements: JDK 17, Android SDK 35, Gradle 8.9, Python 3. The Gradle wrapper is included. No APK is committed; the CI workflow builds a debug APK.
 
 1. Materialize the exact original engine and its tests before opening/syncing the project:
 
@@ -57,12 +68,12 @@ On Windows use `py -3 tools/sync_upstream.py` (or `python`). The script verifies
 2. Build and run:
 
 ```sh
-gradle :numeric-text:testDebugUnitTest :sample:assembleDebug
+./gradlew :numeric-text:testDebugUnitTest :sample:assembleDebug
 # with an emulator or device attached:
-gradle :sample:installDebug
+./gradlew :sample:installDebug
 ```
 
-Open `sample` in Android Studio to run interactively. Once the original files have been imported, commit them with the new repository if desired. `python3 tools/sync_upstream.py --check` verifies them. CI performs these same checks and build steps on GitHub Actions.
+On Windows use `.\\gradlew.bat` instead. Open the repository root in Android Studio and run the `sample` module. Once the original files have been imported, commit them with the new repository if desired. `python3 tools/sync_upstream.py --check` verifies them. CI performs these same checks and build steps on GitHub Actions.
 
 ## Architecture
 
@@ -75,6 +86,12 @@ Open `sample` in Android Studio to run interactively. Once the original files ha
 
 Resting state draws the actual Compose text. TextLayoutResult changes trigger retargeting. MotionDurationScale is read from the coroutine context and a zero scale skips the animation. No snapshot state is updated each frame. The original engine uses a virtual monotonic clock advanced by Compose frames.
 
+## Validation lab
+
+The sample includes a native static reference, the adapter and explicit bridge, seven format locales, currency codes, accounting, decimals and percent, signed/zero/carry/huge values, 80/33/16/8 ms update stress, font families, font-file import (TTF/OTF, up to 16 MiB), weight, size, alignment and manual direction. Extremely long strings or text that does not fit fall back to native Text by design.
+
+Under sustained retarget pressure the renderer bounds historical rasters to 24 and approximately 32 MiB of retained bitmap allocations. When the next raster would exceed the budget, it settles the previous target and transitions to the newest value. This is an explicit overload policy, not identical to SwiftUI under pathological input. It avoids unbounded queued targets; the temporary incoming allocation and GPU storage are separate from that budget. Raster and RenderNode history is pruned periodically; blur caches use bounded LRU maps. Stable frames use the original Compose drawing path.
+
 ## Prototype limitations / validation gates
 
 - No public API on stock Text currently exposes its layout directly to an arbitrary draw modifier. The no-argument modifier needs the supplied Text import; the explicit bridge is the alternative. This is not a drop-in extension to stock Material3 Text by itself.
@@ -83,7 +100,7 @@ Resting state draws the actual Compose text. TextLayoutResult changes trigger re
 - On API 26–30 hardware canvas, blur is intentionally omitted rather than relying on unsupported hardware bitmap mask blur. Software canvas uses BlurMaskFilter. API 31+ uses RenderEffect.
 - For preformatted strings, the upstream tokenization fallback uses locale symbols; arbitrary affixes, BiDi controls, supplementary digits, locale changes and accounting need parity tests. This is not the original ICU formatter API surface.
 - Animation parity, frame pacing, typography baseline, raster partitioning, memory under rapid retargets, accessibility, font scaling, and animation scale must be verified on physical devices. The motion engine is unchanged but the renderer is new.
-- Build and Android tests have not been executed in the authoring environment (no Android SDK/Gradle and no direct access to raw GitHub downloads). The standalone direction helper has a smoke test. Do not treat this as a production release.
+- Initial MVP compiled and ran on the owner's Pixel emulator. The hardening changes require a new build, unit-test run and device validation. Do not treat this as a production release.
 
 ## Upstream
 
