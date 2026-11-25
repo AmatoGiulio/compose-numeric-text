@@ -61,7 +61,7 @@ jobs:
           target: ${{ matrix.target }}
           arch: x86_64
           disable-animations: false
-          script: bash gradlew :numeric-text:connectedDebugAndroidTest --stacktrace
+          script: bash tools/run_device_tests.sh
       - uses: actions/upload-artifact@v4
         if: always()
         with:

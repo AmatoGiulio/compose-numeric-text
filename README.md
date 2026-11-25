@@ -75,6 +75,8 @@ On Windows use `py -3 tools/sync_upstream.py` (or `python`). The script verifies
 
 On Windows use `.\\gradlew.bat` instead. Open the repository root in Android Studio and run the `sample` module. CI verifies upstream integrity, runs JVM tests and lint, builds the APK, and runs Compose instrumentation tests on API 26, 30 and 35 emulators.
 
+The GitHub-only device-test wrapper preserves Gradle's result and bounds emulator teardown. It first requests normal shutdown, then terminates a stuck emulator process only on the disposable runner; no AVD snapshots or userdata are reused. This handles API 26 emulator versions that keep the action alive after successful tests. Local devices use the normal Gradle commands above.
+
 ## Architecture
 
 - `Text.kt`: opt-in modifier marker, compatible Material3 Text adapter, explicit callback bridge.
