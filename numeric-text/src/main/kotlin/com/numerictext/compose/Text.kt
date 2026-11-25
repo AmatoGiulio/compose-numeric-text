@@ -22,14 +22,18 @@ import androidx.compose.ui.unit.TextUnit
 import java.util.Locale
 
 /** Opt in to Numeric Text on [Text]. This marker is resolved into a drawing node by [Text]. */
-fun Modifier.animateNumericText(): Modifier = then(NumericTextMarker)
+fun Modifier.animateNumericText(
+    locale: Locale? = null,
+    countsDown: Boolean? = null,
+): Modifier = then(NumericTextMarker(locale, countsDown))
 
-private object NumericTextMarker : ModifierNodeElement<UnboundMarkerNode>() {
+private data class NumericTextMarker(
+    val locale: Locale?,
+    val countsDown: Boolean?,
+) : ModifierNodeElement<UnboundMarkerNode>() {
     override fun create() = UnboundMarkerNode()
     override fun update(node: UnboundMarkerNode) = Unit
     override fun InspectorInfo.inspectableProperties() { name = "animateNumericText" }
-    override fun equals(other: Any?) = other === this
-    override fun hashCode() = 0x4E54584D
 }
 
 private class UnboundMarkerNode : Modifier.Node() {
@@ -65,25 +69,34 @@ fun Text(
     onTextLayout: ((TextLayoutResult) -> Unit)? = null,
     style: TextStyle = LocalTextStyle.current,
 ) {
-    val enabled = modifier.any { it === NumericTextMarker }
-    val base = if (enabled) modifier.foldIn<Modifier>(Modifier) { acc, element ->
-        if (element === NumericTextMarker) acc else acc.then(element)
+    val marker = modifier.foldIn<NumericTextMarker?>(null) { acc, element ->
+        if (element is NumericTextMarker) element else acc
+    }
+    val base = if (marker != null) modifier.foldIn<Modifier>(Modifier) { acc, element ->
+        if (element is NumericTextMarker) acc else acc.then(element)
     } else modifier
     val resolvedColor = when {
         color.isSpecified -> color
         style.color.isSpecified -> style.color
         else -> LocalContentColor.current
     }
-    val transition = if (enabled) rememberNumericTextTransition() else null
+    val transition = if (marker != null) rememberNumericTextTransition() else null
+    val animationModifier = if (transition != null && marker != null) {
+        base.animateNumericText(
+            transition, resolvedColor,
+            marker.locale ?: Locale.getDefault(Locale.Category.FORMAT),
+            marker.countsDown,
+        )
+    } else base
     MaterialText(
         text = text,
-        modifier = if (transition != null) base.animateNumericText(transition, resolvedColor) else base,
+        modifier = animationModifier,
         color = color, fontSize = fontSize, fontStyle = fontStyle, fontWeight = fontWeight,
         fontFamily = fontFamily, letterSpacing = letterSpacing, textDecoration = textDecoration,
         textAlign = textAlign, lineHeight = lineHeight, overflow = overflow, softWrap = softWrap,
         maxLines = maxLines, minLines = minLines, style = style,
-        onTextLayout = { layout ->
-            transition?.onTextLayout(layout)
+        onTextLayout = if (transition == null) onTextLayout else { layout ->
+            transition.onTextLayout(layout)
             onTextLayout?.invoke(layout)
         },
     )
@@ -108,4 +121,5 @@ fun Modifier.animateNumericText(
     transition: NumericTextTransition,
     color: Color = Color.Unspecified,
     locale: Locale = Locale.getDefault(Locale.Category.FORMAT),
-): Modifier = then(NumericTextElement(transition, color, locale))
+    countsDown: Boolean? = null,
+): Modifier = then(NumericTextElement(transition, color, locale, countsDown))

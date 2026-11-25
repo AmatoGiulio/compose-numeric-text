@@ -23,6 +23,7 @@ internal fun rasterize(layout: TextLayoutResult, slots: List<KeyedSlot>): Raster
     val top = layout.getLineTop(0)
     val bottom = layout.getLineBottom(0)
     val lineHeight = (bottom - top).coerceAtLeast(1f)
+    if (!lineWidth.isFinite() || !lineHeight.isFinite() || lineWidth > 8192f || lineHeight > 2048f) return null
     val bleed = ceil(lineHeight * .8f).toInt().coerceAtLeast(1)
     val width = ceil(lineWidth).toInt().coerceAtLeast(1) + bleed * 2
     val height = ceil(lineHeight).toInt().coerceAtLeast(1) + bleed * 2
