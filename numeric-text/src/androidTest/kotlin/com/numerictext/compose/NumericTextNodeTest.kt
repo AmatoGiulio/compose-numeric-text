@@ -73,6 +73,13 @@ class NumericTextNodeTest {
                 onTextLayout = probe.transition::onTextLayout, fontSize = 36.sp)
         }
         frame()
+        // Cold Android windows can finish measurement before their first draw. The source
+        // must actually be drawn before this test requests a transition away from it.
+        rule.waitUntil(timeoutMillis = 5000) {
+            var drawn = false
+            rule.runOnUiThread { drawn = probe.node.hasDrawnLayout }
+            drawn
+        }
         rule.runOnIdle {
             assertEquals(0, probe.node.rasterCount)
             assertFalse(probe.node.hasFrameJob)

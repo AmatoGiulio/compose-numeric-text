@@ -83,6 +83,7 @@ internal class NumericTextNode(
     private var hardware: HardwareRenderer? = null
 
     internal val rasterCount: Int get() = rasters.size
+    internal val hasDrawnLayout: Boolean get() = last != null
     internal val rasterBytes: Long get() = rasters.values.sumOf { it.bitmap?.allocationByteCount?.toLong() ?: it.estimatedBytes }
     internal val bitmapCount: Int get() = rasters.values.count { it.bitmap != null }
     internal val isAnimating: Boolean get() = engine.isRunning
