@@ -11,6 +11,7 @@ import android.graphics.RenderEffect
 import android.graphics.RenderNode
 import android.graphics.Shader
 import android.os.Build
+import android.util.SparseArray
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.MotionDurationScale
@@ -55,6 +56,7 @@ internal class NumericTextNode(
     private var countsDown: Boolean?,
 ) : Modifier.Node(), DrawModifierNode {
     private var time = 0L
+    private var symbols = DecimalFormatSymbols.getInstance(locale)
     private val engine = NumericRollEngine().apply { clockNanos = { time } }
     private val rasters = mutableMapOf<Int, Raster>()
     private var nextId = 1
@@ -81,6 +83,7 @@ internal class NumericTextNode(
     internal val hasFrameJob: Boolean get() = job?.isActive == true
     internal val targetText: String get() = engine.targetText
     internal val renderNodeCount: Int get() = hardware?.size ?: 0
+    internal val renderNodeCreationCount: Int get() = hardware?.created ?: 0
 
     override fun onAttach() { transition.listener = { if (isAttached) invalidateDraw() } }
     override fun onDetach() {
@@ -95,6 +98,7 @@ internal class NumericTextNode(
             reset()
             transition = next
             locale = nextLocale
+            symbols = DecimalFormatSymbols.getInstance(nextLocale)
             if (isAttached) transition.listener = { if (isAttached) invalidateDraw() }
         }
         if (nextColor != color) hardware?.clear()
@@ -180,7 +184,6 @@ internal class NumericTextNode(
             // only the latest layout, so intermediate requests coalesce without a visual snap.
             if (RenderBudget.shouldDefer(rasters.size, rasterBytes, size.bytes)) return true
         }
-        val symbols = DecimalFormatSymbols.getInstance(locale)
         fun slotsFor(result: TextLayoutResult) = TransitionLogic.layoutKeyedSlots(
             result.layoutInput.text.text, symbols.groupingSeparator, symbols.decimalSeparator,
             symbols.minusSign, result.numericGeometry(),
@@ -219,7 +222,7 @@ internal class NumericTextNode(
         structuralInFlight = structuralInFlight || structuralChange
         // Same timing and blur length as upstream. The engine itself is vendored unchanged.
         val blurLength = raster.lineHeight * .5f
-        engine.setTarget(slots, text, numericDirection(oldText!!, text, locale, countsDown), raster.lineHeight, 320L, id, blurLength)
+        engine.setTarget(slots, text, numericDirection(oldText!!, text, symbols, countsDown), raster.lineHeight, 320L, id, blurLength)
         prune()
         return true
     }
@@ -335,53 +338,71 @@ private fun blurBucket(length: Float): Int = if (length < .75f) 0 else (length *
 
 @TargetApi(31)
 private class HardwareRenderer {
-    private data class Key(val rasterId: Int, val key: String, val renderId: Int, val tint: Int)
-    private class CachedNode(val node: RenderNode, var used: Long, var blur: Int = -1)
-    private val nodes = mutableMapOf<Key, CachedNode>()
+    private class CachedNode(val node: RenderNode, var used: Long, var rasterId: Int = -1, var blur: Int = -1)
+    private val nodes = SparseArray<CachedNode>()
     private val effects = BoundedCache<Int, RenderEffect>(64)
     private var frame = 0L
-    val size: Int get() = nodes.size
+    val size: Int get() = nodes.size()
+    var created = 0
+        private set
     fun beginFrame() { frame++ }
     fun endFrame() {
         if (frame % 8L != 0L) return
-        val it = nodes.iterator()
-        while (it.hasNext()) {
-            val entry = it.next()
-            if (entry.value.used != frame) {
-                entry.value.node.discardDisplayList()
-                it.remove()
+        for (i in nodes.size() - 1 downTo 0) {
+            val cached = nodes.valueAt(i)
+            if (cached.used != frame) {
+                cached.node.discardDisplayList()
+                nodes.removeAt(i)
             }
         }
     }
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-    fun clear() { nodes.values.forEach { it.node.discardDisplayList() }; nodes.clear(); effects.clear() }
+    private val destination = RectF()
+    private var tint: Int? = null
+    fun clear() {
+        for (i in 0 until nodes.size()) nodes.valueAt(i).node.discardDisplayList()
+        nodes.clear(); effects.clear()
+    }
     fun retain(ids: Set<Int>) {
-        val it = nodes.iterator()
-        while (it.hasNext()) { val entry = it.next(); if (entry.key.rasterId !in ids) { entry.value.node.discardDisplayList(); it.remove() } }
+        for (i in nodes.size() - 1 downTo 0) {
+            val cached = nodes.valueAt(i)
+            if (cached.rasterId !in ids) {
+                cached.node.discardDisplayList()
+                nodes.removeAt(i)
+            }
+        }
     }
     fun draw(canvas: Canvas, s: NumericRollEngine.GlyphSample, r: Raster, slice: Slice, x: Float, baseline: Float, tint: Int) {
         val margin = ceil(r.lineHeight * .8f).toInt()
-        val w = slice.source.width() + 2 * margin; val h = slice.source.height() + 2 * margin
-        val left = x - slice.anchorX - margin; val top = baseline - r.baseline - margin
+        // The paragraph bitmap already contains vertical blur bleed; do not add it twice.
+        val w = slice.source.width() + 2 * margin; val h = slice.source.height()
+        val left = x - slice.anchorX - margin; val top = baseline - r.baseline
         val bx = floor(left).toInt(); val by = floor(top).toInt()
-        val key = Key(s.rasterId, s.key, s.renderId, tint)
-        val cached = nodes.getOrPut(key) {
+        // Entries keep their identity when an unchanged glyph binds to a newer paragraph raster.
+        // Re-record that node instead of allocating another RenderNode for every target update.
+        val cached = nodes[s.renderId] ?: run {
+            created++
             val renderNode = RenderNode("numeric-glyph").apply {
-                setPosition(0, 0, w, h)
                 setHasOverlappingRendering(false)
-                val recording = beginRecording()
-                paint.colorFilter = PorterDuffColorFilter(tint, PorterDuff.Mode.SRC_IN)
-                recording.drawBitmap(r.bitmap, slice.source,
-                    RectF(margin.toFloat(), margin.toFloat(), (w-margin).toFloat(), (h-margin).toFloat()), paint)
-                endRecording()
             }
-            CachedNode(renderNode, frame)
+            CachedNode(renderNode, frame).also { nodes.put(s.renderId, it) }
         }
         cached.used = frame
         val node = cached.node
         node.setPosition(bx, by, bx + w, by + h)
+        if (cached.rasterId != s.rasterId || !node.hasDisplayList()) {
+            cached.rasterId = s.rasterId
+            if (this.tint != tint) {
+                this.tint = tint
+                paint.colorFilter = PorterDuffColorFilter(tint, PorterDuff.Mode.SRC_IN)
+            }
+            val recording = node.beginRecording()
+            destination.set(margin.toFloat(), 0f, (w-margin).toFloat(), h.toFloat())
+            recording.drawBitmap(r.bitmap, slice.source, destination, paint)
+            node.endRecording()
+        }
         node.pivotX = margin + slice.anchorX
-        node.pivotY = margin + r.baseline + r.opticalCentre
+        node.pivotY = r.baseline + r.opticalCentre
         node.translationX = left - bx
         node.translationY = top - by + s.offsetY
         node.scaleX = s.scaleX; node.scaleY = s.scaleY

@@ -358,4 +358,32 @@ class NumericTextNodeTest {
             assertEquals(0, probe.node.renderNodeCount)
         }
     }
+
+    @Test fun unchangedGlyphsReuseTheirRenderNodesAcrossRasters() {
+        val value = mutableStateOf("111.11")
+        val probe = Probe(NumericTextTransition())
+        rule.mainClock.autoAdvance = false
+        rule.setContent {
+            MaterialText(value.value, Modifier.width(300.dp).then(probe),
+                onTextLayout = probe.transition::onTextLayout, fontSize = 36.sp)
+        }
+        frame()
+        rule.runOnIdle { value.value = "111.12" }
+        frame()
+        repeat(12) { frame() }
+        var created = 0
+        rule.runOnIdle {
+            assertTrue(probe.node.isAnimating)
+            created = probe.node.renderNodeCreationCount
+            if (android.os.Build.VERSION.SDK_INT >= 31) assertTrue(created >= 6)
+            value.value = "111.13"
+        }
+        frame()
+        repeat(8) { frame() }
+        rule.runOnIdle {
+            assertTrue(probe.node.isAnimating)
+            assertTrue("Unchanged columns must not allocate new RenderNodes",
+                probe.node.renderNodeCreationCount - created <= 2)
+        }
+    }
 }

@@ -6,7 +6,20 @@ plugins {
 android {
     namespace = "dev.numerictext.sample"
     compileSdk = 35
-    defaultConfig { applicationId = "dev.numerictext.sample"; minSdk = 26; targetSdk = 35; versionCode = 1; versionName = "0.1.0-dev" }
+    defaultConfig {
+        applicationId = "dev.numerictext.sample"
+        minSdk = 26; targetSdk = 35; versionCode = 1; versionName = "0.1.0-dev"
+        manifestPlaceholders["appLabel"] = "Numeric Text"
+    }
+    buildTypes {
+        create("benchmark") {
+            initWith(getByName("release"))
+            signingConfig = signingConfigs.getByName("debug")
+            applicationIdSuffix = ".benchmark"
+            matchingFallbacks += listOf("release")
+            manifestPlaceholders["appLabel"] = "Numeric Text Benchmark"
+        }
+    }
     buildFeatures { compose = true }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     kotlinOptions { jvmTarget = "17" }

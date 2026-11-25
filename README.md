@@ -101,13 +101,16 @@ Repeated structural changes (column count, sign, separators or currency affixes)
 # Requires a device/emulator; Android Compose, actual text shaping and drawing:
 ./gradlew :numeric-text:connectedDebugAndroidTest
 
-# Install the sample first; run on one explicitly selected emulator:
+# Install the non-debuggable, locally signed benchmark variant:
+./gradlew :sample:assembleBenchmark
+adb -s emulator-5554 install -r sample/build/outputs/apk/benchmark/sample-benchmark.apk
+# Run on one explicitly selected emulator:
 python tools/benchmark.py --serial emulator-5554 --duration 60 --counts 1 8
 python tools/benchmark.py --serial emulator-5554 --duration 60 --counts 8 --native
 python tools/benchmark.py --serial emulator-5554 --duration 180 --counts 8 --intervals 8 --structural
 ```
 
-The sample-only benchmark warms up for five seconds, observes native Window FrameMetrics and process ART counters, and writes raw JSON plus `dumpsys meminfo` snapshots under `sample/build/benchmark`. It uses preformatted fixed-format reversals by default; `--structural` runs radical format changes, and interval `0` is a resting baseline. `--native` uses stock Material3 Text with the same workload. Results include the actual display rate, frame duration percentiles, missed per-frame deadlines, dropped observer reports, process allocation/GC deltas, heap sizes, source revision and dirty status. FrameMetrics total duration is not a direct measurement of display presentation intervals; ART counters include the whole sample and observer, not just the engine. Debug/emulator numbers do not establish physical-device performance, exact engine-only allocation counts or absence of leaks.
+The sample-only benchmark warms up for five seconds, observes native Window FrameMetrics and process ART counters, and writes raw JSON plus `dumpsys meminfo` snapshots under `sample/build/benchmark`. The `benchmark` variant uses the library's release build, is non-debuggable and shell-profileable, uses a local debug signing key, and has its own app id (`dev.numerictext.sample.benchmark`), so it can coexist with the lab. Pass `--package dev.numerictext.sample` to measure the debug build explicitly. It uses preformatted fixed-format reversals by default; `--structural` runs radical format changes, and interval `0` is a resting baseline. `--native` uses stock Material3 Text with the same workload. Results include the actual display rate, debuggable status, frame duration and stage percentiles, missed per-frame deadlines, dropped observer reports, process allocation/GC deltas, heap sizes, source revision and dirty status. FrameMetrics total duration is not a direct measurement of display presentation intervals; ART counters include the whole sample and observer, not just the engine. Emulator numbers do not establish physical-device performance, exact engine-only allocation counts or absence of leaks.
 
 JVM stress tests simulate 60/90/120 Hz with 8/16/33/80 ms input for a virtual minute per case. They verify finite samples, valid raster references, bounded history and convergence; they are not refresh-rate performance measurements. Device tests cover actual draw-only animation without recomposition, native pixels at rest, multiple texts, fallback, accessibility text, duration scale, typography/font scaling, LazyColumn reuse and structural coalescing.
 

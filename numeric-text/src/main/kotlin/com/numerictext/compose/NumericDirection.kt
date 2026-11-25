@@ -10,8 +10,10 @@ private fun isDirectionMark(cp: Int): Boolean = cp == 0x061C || cp == 0x200E ||
     cp == 0x200F || cp in 0x202A..0x202E || cp in 0x2066..0x2069
 
 /** Best effort for already formatted numbers; no implicit conversion between currencies. */
-internal fun numericValue(text: String, locale: Locale): BigDecimal? {
-    val symbols = DecimalFormatSymbols.getInstance(locale)
+internal fun numericValue(text: String, locale: Locale): BigDecimal? =
+    numericValue(text, DecimalFormatSymbols.getInstance(locale))
+
+internal fun numericValue(text: String, symbols: DecimalFormatSymbols): BigDecimal? {
     val cps = text.codePoints().toArray().filterNot(::isDirectionMark)
     val first = cps.indexOfFirst { Character.isDigit(it) }
     val last = cps.indexOfLast { Character.isDigit(it) }
@@ -54,7 +56,12 @@ internal fun numericValue(text: String, locale: Locale): BigDecimal? {
 
 internal fun numericDirection(old: String, next: String, locale: Locale, countsDown: Boolean? = null): Int {
     if (countsDown != null) return if (countsDown) -1 else 1
-    val a = numericValue(old, locale)
-    val b = numericValue(next, locale)
+    return numericDirection(old, next, DecimalFormatSymbols.getInstance(locale), null)
+}
+
+internal fun numericDirection(old: String, next: String, symbols: DecimalFormatSymbols, countsDown: Boolean?): Int {
+    if (countsDown != null) return if (countsDown) -1 else 1
+    val a = numericValue(old, symbols)
+    val b = numericValue(next, symbols)
     return if (a != null && b != null && b < a) -1 else 1
 }

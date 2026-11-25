@@ -15,6 +15,7 @@ import time
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--serial', required=True)
+    parser.add_argument('--package', default='dev.numerictext.sample.benchmark', help='Installed benchmark or debug sample application id')
     parser.add_argument('--duration', type=int, default=60, help='Measurement seconds, 1 through 600 (default: 60)')
     parser.add_argument('--counts', type=int, nargs='+', default=[1, 8], choices=range(1, 33))
     parser.add_argument('--intervals', type=int, nargs='+', default=[0, 8, 16, 33, 80], choices=[0, 8, 16, 33, 80])
@@ -30,7 +31,7 @@ def main():
     def run(*command, check=True):
         return subprocess.run([adb, '-s', args.serial, *command], text=True, capture_output=True, check=check)
 
-    package = 'dev.numerictext.sample'
+    package = args.package
     args.output.mkdir(parents=True, exist_ok=True)
     for count in args.counts:
         for interval in args.intervals:
@@ -38,14 +39,14 @@ def main():
             if args.structural:
                 label += '-structural'
             run('shell', 'am', 'force-stop', package)
-            run('shell', 'am', 'start', '-W', '-n', package + '/.MainActivity',
+            run('shell', 'am', 'start', '-W', '-n', package + '/dev.numerictext.sample.MainActivity',
                 '--el', 'benchmark_interval_ms', str(interval), '--ei', 'benchmark_count', str(count),
                 '--el', 'benchmark_duration_ms', str(args.duration * 1000),
                 '--ez', 'benchmark_native', str(args.native).lower(),
                 '--ez', 'benchmark_structural', str(args.structural).lower())
             deadline = time.monotonic() + args.duration + 45
             while time.monotonic() < deadline:
-                result = run('shell', 'run-as', package, 'cat', 'files/benchmark.json', check=False)
+                result = run('shell', 'cat', '/sdcard/Android/data/' + package + '/files/benchmark.json', check=False)
                 if result.returncode == 0:
                     metrics = json.loads(result.stdout)
                     metrics['revision'] = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()
