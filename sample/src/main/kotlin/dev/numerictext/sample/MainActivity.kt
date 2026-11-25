@@ -15,6 +15,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -41,7 +42,7 @@ class MainActivity : ComponentActivity() {
     private val benchmarkUpdates = AtomicLong()
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val benchmarkInterval = intent.getLongExtra("benchmark_interval_ms", -1L)
+        val benchmarkInterval = intent.getLongExtra("benchmark_interval_ms", -1L).coerceIn(-1L, 60_000L)
         val benchmarkCount = intent.getIntExtra("benchmark_count", 1).coerceIn(1, 32)
         val native = intent.getBooleanExtra("benchmark_native", false)
         setContent { MaterialTheme { Surface(Modifier.fillMaxSize()) {
@@ -152,6 +153,7 @@ private fun Demo() {
     val value = numberFormat.format(BigDecimal.valueOf(cents, if (mode == FormatMode.Percent) 4 else 2))
     val interval = intervals[intervalIndex]
     val size = listOf(24, 36, 56)[sizeIndex]
+    val motionHeadroom = with(LocalDensity.current) { size.sp.toDp() }
     val align = listOf(TextAlign.Start, TextAlign.Center, TextAlign.End)[alignIndex]
     val countsDown = listOf<Boolean?>(null, true, false)[directionIndex]
     LaunchedEffect(running, interval, stressMode) {
@@ -178,7 +180,8 @@ private fun Demo() {
         MaterialText("NUMERIC TEXT / VALIDATION LAB", style = MaterialTheme.typography.labelMedium)
         Text(
             text = value,
-            modifier = Modifier.fillMaxWidth().animateNumericText(locale = locale, countsDown = countsDown),
+            modifier = Modifier.fillMaxWidth().padding(vertical = motionHeadroom)
+                .animateNumericText(locale = locale, countsDown = countsDown),
             fontSize = size.sp,
             fontFamily = fonts[fontIndex].second,
             fontWeight = if (bold) FontWeight.Bold else FontWeight.Normal,
@@ -255,7 +258,7 @@ private fun Demo() {
         val transition = rememberNumericTextTransition()
         MaterialText(
             text = value,
-            modifier = Modifier.fillMaxWidth().animateNumericText(
+            modifier = Modifier.fillMaxWidth().padding(vertical = with(LocalDensity.current) { 24.sp.toDp() }).animateNumericText(
                 transition, MaterialTheme.colorScheme.onSurface, locale, countsDown,
             ),
             onTextLayout = transition::onTextLayout,

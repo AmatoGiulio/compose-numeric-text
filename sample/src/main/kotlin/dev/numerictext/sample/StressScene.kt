@@ -5,6 +5,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.padding
+import android.os.SystemClock
 import androidx.compose.material3.Text as MaterialText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -23,6 +25,7 @@ import java.util.Locale
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 
 /** Repeatable, preformatted workload; interval 0 is the resting baseline. */
@@ -42,8 +45,12 @@ internal fun StressScene(intervalMs: Long, count: Int, native: Boolean, structur
     LaunchedEffect(intervalMs) {
         // Keep the input producer independent from main-thread draw cost, like a real data feed.
         if (intervalMs > 0) withContext(Dispatchers.Default) {
-            while (true) {
-                delay(intervalMs.coerceAtLeast(8))
+            val period = intervalMs.coerceIn(8L, 60_000L) * 1_000_000L
+            var deadline = SystemClock.elapsedRealtimeNanos()
+            while (isActive) {
+                deadline += period
+                val remaining = deadline - SystemClock.elapsedRealtimeNanos()
+                if (remaining > 0) delay((remaining + 999_999L) / 1_000_000L)
                 Snapshot.withMutableSnapshot { tick++ }
                 updates.incrementAndGet()
             }
@@ -53,9 +60,10 @@ internal fun StressScene(intervalMs: Long, count: Int, native: Boolean, structur
         MaterialText("${if (native) "Native" else "Numeric"} / ${intervalMs}ms / $count texts")
         repeat(count) { i ->
             val value = values[(tick + i) % values.size]
-            if (native) MaterialText(value, Modifier.fillMaxWidth(), fontSize = 24.sp,
+            val textModifier = Modifier.fillMaxWidth().padding(vertical = 24.dp)
+            if (native) MaterialText(value, textModifier, fontSize = 24.sp,
                 textAlign = TextAlign.Center, maxLines = 1)
-            else Text(value, Modifier.fillMaxWidth().animateNumericText(locale = Locale.US),
+            else Text(value, textModifier.animateNumericText(locale = Locale.US),
                 fontSize = 24.sp, textAlign = TextAlign.Center, maxLines = 1)
         }
     }
