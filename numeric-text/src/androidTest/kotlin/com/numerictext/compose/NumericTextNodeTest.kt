@@ -1,6 +1,9 @@
 package com.numerictext.compose
 
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
@@ -44,10 +47,10 @@ class NumericTextNodeTest {
     private val motion = object : MotionDurationScale { override var scaleFactor = 1f }
     @get:Rule val rule = createComposeRule(effectContext = motion)
 
-    private class Probe(val transition: NumericTextTransition) : ModifierNodeElement<NumericTextNode>() {
+    private class Probe(val transition: NumericTextTransition, val tint: Color = Color.Black) : ModifierNodeElement<NumericTextNode>() {
         lateinit var node: NumericTextNode
-        override fun create() = NumericTextNode(transition, Color.Black, Locale.US, null).also { node = it }
-        override fun update(node: NumericTextNode) = node.update(transition, Color.Black, Locale.US, null)
+        override fun create() = NumericTextNode(transition, tint, Locale.US, null).also { node = it }
+        override fun update(node: NumericTextNode) = node.update(transition, tint, Locale.US, null)
         override fun InspectorInfo.inspectableProperties() { name = "probe" }
         override fun equals(other: Any?) = this === other
         override fun hashCode() = System.identityHashCode(this)
@@ -79,6 +82,8 @@ class NumericTextNodeTest {
         rule.runOnIdle {
             assertTrue(probe.node.isAnimating)
             assertTrue(probe.node.rasterCount >= 2)
+            if (android.os.Build.VERSION.SDK_INT >= 31) assertEquals(0, probe.node.bitmapCount)
+            else assertTrue(probe.node.bitmapCount >= 2)
         }
         val afterTarget = compositions
         repeat(12) { frame() }
@@ -305,6 +310,13 @@ class NumericTextNodeTest {
         rule.runOnIdle {
             assertEquals("1000", probe.node.targetText)
             assertEquals(2, probe.node.rasterCount)
+            value.value = "1000"
+        }
+        frame()
+        rule.runOnIdle {
+            assertEquals("Returning to the current target must preserve the trajectory", "1000", probe.node.targetText)
+            assertTrue(probe.node.isAnimating)
+            assertEquals(2, probe.node.rasterCount)
             value.value = "0.01"
         }
         frame()
@@ -359,7 +371,7 @@ class NumericTextNodeTest {
         }
     }
 
-    @Test fun unchangedGlyphsReuseTheirRenderNodesAcrossRasters() {
+    @Test fun unchangedGlyphsReuseNodesAndRepeatedValuesReuseGeometry() {
         val value = mutableStateOf("111.11")
         val probe = Probe(NumericTextTransition())
         rule.mainClock.autoAdvance = false
@@ -384,6 +396,45 @@ class NumericTextNodeTest {
             assertTrue(probe.node.isAnimating)
             assertTrue("Unchanged columns must not allocate new RenderNodes",
                 probe.node.renderNodeCreationCount - created <= 2)
+        }
+        repeat(6) { i ->
+            rule.runOnIdle { value.value = if (i % 2 == 0) "111.11" else "111.12" }
+            frame()
+        }
+        rule.runOnIdle { assertTrue("Repeated layouts reuse shaped geometry", probe.node.geometryPreparations <= 3) }
+    }
+
+    @Test fun nativeDisplayListsPreserveStationaryGlyphPixelsAndTintDuringMotion() {
+        org.junit.Assume.assumeTrue(android.os.Build.VERSION.SDK_INT >= 31)
+        val value = mutableStateOf("111111111111.11")
+        val native = mutableStateOf(false)
+        val tint = Color(0x80552299)
+        val probe = Probe(NumericTextTransition(), tint)
+        rule.mainClock.autoAdvance = false
+        rule.setContent {
+            Box(Modifier.width(320.dp).height(64.dp).background(Color.White).testTag("root")) {
+                val style = TextStyle(fontSize = 24.sp, fontFamily = FontFamily.Serif, color = tint)
+                if (native.value) MaterialText(value.value, style = style, maxLines = 1)
+                else MaterialText(value.value, Modifier.then(probe), style = style, maxLines = 1,
+                    onTextLayout = probe.transition::onTextLayout)
+            }
+        }
+        frame()
+        rule.runOnIdle { value.value = "111111111111.12" }
+        frame()
+        repeat(8) { frame() }
+        rule.runOnIdle {
+            assertTrue(probe.node.isAnimating)
+            assertEquals(0, probe.node.bitmapCount)
+            assertTrue(probe.node.renderNodeCount > 0)
+        }
+        val actual = rule.onNodeWithTag("root").captureToImage().toPixelMap()
+        rule.runOnIdle { native.value = true }
+        frame()
+        val expected = rule.onNodeWithTag("root").captureToImage().toPixelMap()
+        // Far from the changing final column and its blur, the stationary prefix stays native.
+        for (y in 0 until actual.height) for (x in 0 until actual.width / 3) {
+            assertEquals("stationary pixel $x,$y", expected[x, y], actual[x, y])
         }
     }
 }

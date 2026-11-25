@@ -3,6 +3,9 @@ package com.numerictext.compose
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Rect
+import android.annotation.TargetApi
+import android.graphics.RenderNode
+import android.os.Build
 import androidx.compose.ui.graphics.Canvas as ComposeCanvas
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextLayoutResult
@@ -12,7 +15,8 @@ import kotlin.math.roundToInt
 
 internal data class Slice(val source: Rect, val anchorX: Float)
 internal data class Raster(
-    val bitmap: Bitmap, val baseline: Float, val opticalCentre: Float,
+    val bitmap: Bitmap?, val paragraph: HardwareParagraph?, val estimatedBytes: Long,
+    val baseline: Float, val opticalCentre: Float,
     val lineHeight: Float, val slices: Map<String, Slice>,
 )
 
@@ -31,19 +35,20 @@ internal fun rasterSize(layout: TextLayoutResult): RasterSize? {
     return RasterSize(width, height, bleed)
 }
 
-/** Render the entire shaped Compose paragraph once, then partition its visual glyph cells. */
-internal fun rasterize(layout: TextLayoutResult, slots: List<KeyedSlot>): Raster? {
+/** Keep native text display lists on hardware; software canvases use a paragraph bitmap. */
+internal fun rasterize(layout: TextLayoutResult, slots: List<KeyedSlot>, hardware: Boolean = false): Raster? {
     val lineLeft = layout.getLineLeft(0)
     val top = layout.getLineTop(0)
     val bottom = layout.getLineBottom(0)
     val lineHeight = (bottom - top).coerceAtLeast(1f)
     val (width, height, bleed) = rasterSize(layout) ?: return null
-    val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-    bitmap.density = Bitmap.DENSITY_NONE
-    val native = Canvas(bitmap)
-    native.translate(bleed - lineLeft, bleed - top)
-    // Paint from the already resolved Compose typeface/shaping, not one Text per digit.
-    layout.multiParagraph.paint(ComposeCanvas(native), color = Color.White)
+    val paragraph = if (hardware && Build.VERSION.SDK_INT >= 31) HardwareParagraph(layout, width, height, bleed) else null
+    val bitmap = if (paragraph == null) Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).also {
+        it.density = Bitmap.DENSITY_NONE
+        val native = Canvas(it)
+        native.translate(bleed - lineLeft, bleed - top)
+        layout.multiParagraph.paint(ComposeCanvas(native), color = Color.White)
+    } else null
     val visual = slots.sortedBy { it.leftFromLeft }
     val bounds = IntArray(visual.size + 1)
     bounds[visual.size] = width
@@ -58,5 +63,31 @@ internal fun rasterize(layout: TextLayoutResult, slots: List<KeyedSlot>): Raster
         }
     }
     val baseline = bleed + layout.firstBaseline - top
-    return Raster(bitmap, baseline, (top + bottom) / 2f - layout.firstBaseline, lineHeight, slices)
+    return Raster(bitmap, paragraph, width.toLong() * height * 4, baseline,
+        (top + bottom) / 2f - layout.firstBaseline, lineHeight, slices)
+}
+
+@TargetApi(31)
+internal class HardwareParagraph(
+    private val layout: TextLayoutResult, width: Int, height: Int, private val bleed: Int,
+) {
+    private val node = RenderNode("numeric-paragraph").apply {
+        setPosition(0, 0, width, height)
+        setHasOverlappingRendering(false)
+    }
+    private var color: Int? = null
+
+    fun node(tint: Int): RenderNode {
+        if (color != tint || !node.hasDisplayList()) {
+            val canvas = node.beginRecording()
+            canvas.translate(bleed - layout.getLineLeft(0), bleed - layout.getLineTop(0))
+            // Preserve Compose's resolved fonts and shaping in Android's native glyph cache.
+            layout.multiParagraph.paint(ComposeCanvas(canvas), color = Color(tint))
+            node.endRecording()
+            color = tint
+        }
+        return node
+    }
+
+    fun clear() = node.discardDisplayList()
 }
