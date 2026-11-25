@@ -9,8 +9,9 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - name: Android SDK
-        run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
       - uses: gradle/actions/setup-gradle@v4
       - run: python3 tools/sync_upstream.py --check
       - run: bash gradlew :numeric-text:testDebugUnitTest :sample:assembleDebug --stacktrace
