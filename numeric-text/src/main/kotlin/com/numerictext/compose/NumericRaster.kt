@@ -16,18 +16,28 @@ internal data class Raster(
     val lineHeight: Float, val slices: Map<String, Slice>,
 )
 
-/** Render the entire shaped Compose paragraph once, then partition its visual glyph cells. */
-internal fun rasterize(layout: TextLayoutResult, slots: List<KeyedSlot>): Raster? {
-    val lineLeft = layout.getLineLeft(0)
-    val lineWidth = layout.getLineRight(0) - lineLeft
-    val top = layout.getLineTop(0)
-    val bottom = layout.getLineBottom(0)
-    val lineHeight = (bottom - top).coerceAtLeast(1f)
+internal data class RasterSize(val width: Int, val height: Int, val bleed: Int) {
+    val bytes: Long get() = width.toLong() * height * 4
+}
+
+internal fun rasterSize(layout: TextLayoutResult): RasterSize? {
+    val lineWidth = layout.getLineRight(0) - layout.getLineLeft(0)
+    val lineHeight = (layout.getLineBottom(0) - layout.getLineTop(0)).coerceAtLeast(1f)
     if (!lineWidth.isFinite() || !lineHeight.isFinite() || lineWidth > 8192f || lineHeight > 2048f) return null
     val bleed = ceil(lineHeight * .8f).toInt().coerceAtLeast(1)
     val width = ceil(lineWidth).toInt().coerceAtLeast(1) + bleed * 2
     val height = ceil(lineHeight).toInt().coerceAtLeast(1) + bleed * 2
     if (width > 8192 || height > 2048 || width.toLong() * height > 4_000_000) return null
+    return RasterSize(width, height, bleed)
+}
+
+/** Render the entire shaped Compose paragraph once, then partition its visual glyph cells. */
+internal fun rasterize(layout: TextLayoutResult, slots: List<KeyedSlot>): Raster? {
+    val lineLeft = layout.getLineLeft(0)
+    val top = layout.getLineTop(0)
+    val bottom = layout.getLineBottom(0)
+    val lineHeight = (bottom - top).coerceAtLeast(1f)
+    val (width, height, bleed) = rasterSize(layout) ?: return null
     val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
     bitmap.density = Bitmap.DENSITY_NONE
     val native = Canvas(bitmap)

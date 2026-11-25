@@ -45,25 +45,25 @@ Text(
 )
 ```
 
-The modifier alone on stock AndroidX Text remains unsupported: Compose exposes its shaped layout via the Text composable's `onTextLayout` callback, not a public draw-node traversal API. The adapter keeps the actual native text renderer and semantics. The explicit bridge should be placed after layout-changing modifiers so its draw coordinates match the text layout.
+The modifier alone on stock AndroidX Text remains unsupported: Compose exposes its shaped layout via the Text composable's `onTextLayout` callback, not a public draw-node traversal API. The adapter keeps the actual native text renderer and semantics. The explicit bridge should be placed after layout-changing modifiers so its draw coordinates match the text layout. This choice follows the public [Text callback contract](https://developer.android.com/reference/kotlin/androidx/compose/material3/package-summary) and [DrawModifierNode API](https://developer.android.com/reference/kotlin/androidx/compose/ui/node/DrawModifierNode); it does not query or replace accessibility actions to obtain renderer internals.
 
 ## Run
 
 Requirements: JDK 17, Android SDK 35, Gradle 8.9, Python 3. The Gradle wrapper is included. No APK is committed; the CI workflow builds a debug APK.
 
-1. Materialize the exact original engine and its tests before opening/syncing the project:
+1. Verify the checked-in original engine and adapted upstream tests:
 
 ```sh
-python3 tools/sync_upstream.py
+python3 tools/sync_upstream.py --check
 ```
 
-Alternatively, use a clone of the original repository (with the pinned commit available):
+To restore the pinned sources, run `python3 tools/sync_upstream.py`, or use a clone of the original repository (with the pinned commit available):
 
 ```sh
 python3 tools/sync_upstream.py --from ../react-native-numeric-text
 ```
 
-On Windows use `py -3 tools/sync_upstream.py` (or `python`). The script verifies each original Git blob SHA-1 and only writes files after every download passes. The three upstream Kotlin source files and two tests are **not pre-bundled** in this archive; syncing them is required once. The archive contains the new Compose adapter, renderer, Gradle modules and sample. The original engine is fetched, not reimplemented.
+On Windows use `py -3 tools/sync_upstream.py` (or `python`). The script verifies each original Git blob SHA-1 and only writes files after every download passes. Production engine sources are checked in unchanged. One deterministic upstream test-clock adaptation is documented below.
 
 2. Build and run:
 
@@ -73,7 +73,7 @@ On Windows use `py -3 tools/sync_upstream.py` (or `python`). The script verifies
 ./gradlew :sample:installDebug
 ```
 
-On Windows use `.\\gradlew.bat` instead. Open the repository root in Android Studio and run the `sample` module. Once the original files have been imported, commit them with the new repository if desired. `python3 tools/sync_upstream.py --check` verifies them. CI performs these same checks and build steps on GitHub Actions.
+On Windows use `.\\gradlew.bat` instead. Open the repository root in Android Studio and run the `sample` module. CI verifies upstream integrity, runs JVM tests and lint, builds the APK, and runs Compose instrumentation tests on API 26, 30 and 35 emulators.
 
 ## Architecture
 
@@ -84,13 +84,32 @@ On Windows use `.\\gradlew.bat` instead. Open the repository root in Android Stu
 - `NumericTextNode.kt`: retains engine and rasters, schedules a frame-clock coroutine, invalidates only drawing, renders cached RenderNodes with Gaussian RenderEffects on Android 12+.
 - `NumericDirection.kt`: best-effort direction inference for preformatted strings, using the format locale; BigDecimal comparison avoids Double precision loss.
 
-Resting state draws the actual Compose text. TextLayoutResult changes trigger retargeting. MotionDurationScale is read from the coroutine context and a zero scale skips the animation. No snapshot state is updated each frame. The original engine uses a virtual monotonic clock advanced by Compose frames.
+Resting state draws the actual Compose text and retains no bitmaps, RenderNode display lists or blur effects. Source and destination rasters are created lazily when the text first changes. Identical supported or rejected layouts take a constant-time draw path. TextLayoutResult changes trigger retargeting. MotionDurationScale is read from the coroutine context and a zero scale skips rasterization and animation. No snapshot state is updated each frame. The original engine uses a virtual monotonic clock advanced by Compose frames. Detach and lazy-node reset cancel the clock and release engine history and graphics resources.
 
 ## Validation lab
 
-The sample includes a native static reference, the adapter and explicit bridge, seven format locales, currency codes, accounting, decimals and percent, signed/zero/carry/huge values, 80/33/16/8 ms update stress, font families, font-file import (TTF/OTF, up to 16 MiB), weight, size, alignment and manual direction. Extremely long strings or text that does not fit fall back to native Text by design.
+The sample includes a native static reference, the adapter and explicit bridge, seven format locales, currency codes, accounting, decimals and percent, signed/zero/carry/huge values, 80/33/16/8 ms update stress, font families, font-file import (TTF/OTF, up to 16 MiB), weight, size, alignment and manual direction. Stress scenarios separate a fixed-format counter, direction reversals, structural changes, and deterministic extreme-format torture. Extremely long strings or text that does not fit fall back to native Text by design.
 
-Under sustained retarget pressure the renderer bounds historical rasters to 24 and approximately 32 MiB of retained bitmap allocations. When the next raster would exceed the budget, it settles the previous target and transitions to the newest value. This is an explicit overload policy, not identical to SwiftUI under pathological input. It avoids unbounded queued targets; the temporary incoming allocation and GPU storage are separate from that budget. Raster and RenderNode history is pruned periodically; blur caches use bounded LRU maps. Stable frames use the original Compose drawing path.
+Under sustained retarget pressure the renderer bounds historical rasters to 24 and 32 MiB of retained bitmap allocations per text. It estimates the incoming allocation before rasterizing. When the next raster would exceed that budget, it lets the current trajectory continue and retains only the newest requested layout until space becomes available, without snapping the engine.
+
+Repeated structural changes (column count, sign, separators or currency affixes) coalesce while a structural roll is in progress. Once one is deferred, further requests replace that pending layout until the current roll finishes. Ordinary same-structure retargets keep the upstream behavior. This avoids stacking incompatible horizontal column layouts into illegible overlapping text. It deliberately trades latency for legibility under structural overload; it does not display every intermediate request. Native semantics expose the latest requested string immediately. Font, density, style and direction changes reset to native text rather than replaying old typography. This overload policy is not a SwiftUI parity claim. GPU storage and Compose's own layouts are separate from the bitmap budget; multiple texts each have their own budget.
+
+### Repeatable checks and measurements
+
+```sh
+./gradlew :numeric-text:testDebugUnitTest :numeric-text:lintDebug :sample:assembleDebug
+# Requires a device/emulator; Android Compose, actual text shaping and drawing:
+./gradlew :numeric-text:connectedDebugAndroidTest
+
+# Install the sample first; run on one explicitly selected emulator:
+python tools/benchmark.py --serial emulator-5554 --duration 60 --counts 1 8
+python tools/benchmark.py --serial emulator-5554 --duration 60 --counts 8 --native
+python tools/benchmark.py --serial emulator-5554 --duration 180 --counts 8 --intervals 8 --structural
+```
+
+The sample-only benchmark warms up for five seconds, observes native Window FrameMetrics and process ART counters, and writes raw JSON plus `dumpsys meminfo` snapshots under `sample/build/benchmark`. It uses preformatted fixed-format reversals by default; `--structural` runs radical format changes, and interval `0` is a resting baseline. `--native` uses stock Material3 Text with the same workload. Results include the actual display rate, frame duration percentiles, missed per-frame deadlines, dropped observer reports, process allocation/GC deltas, heap sizes, source revision and dirty status. FrameMetrics total duration is not a direct measurement of display presentation intervals; ART counters include the whole sample and observer, not just the engine. Debug/emulator numbers do not establish physical-device performance, exact engine-only allocation counts or absence of leaks.
+
+JVM stress tests simulate 60/90/120 Hz with 8/16/33/80 ms input for a virtual minute per case. They verify finite samples, valid raster references, bounded history and convergence; they are not refresh-rate performance measurements. Device tests cover actual draw-only animation without recomposition, native pixels at rest, multiple texts, fallback, accessibility text, duration scale, typography/font scaling, LazyColumn reuse and structural coalescing.
 
 ## Prototype limitations / validation gates
 
@@ -98,9 +117,9 @@ Under sustained retarget pressure the renderer bounds historical rasters to 24 a
 - Scope: plain String, single line, simple solid-color text. Multiline, ellipsized, overflowed text, brush, custom shadow, background or decoration fall back to native Text. AnnotatedString overload, Material2 adapter, Compose Multiplatform and Maven publishing are not included.
 - Layout follows the destination Text size; if width shrinks, exiting glyphs may draw beyond it or be clipped by an ancestor. Stable wrap-content width and parent clipping need device tests. A fixed-width container and TextAlign.Center/End are recommended for the sample.
 - On API 26–30 hardware canvas, blur is intentionally omitted rather than relying on unsupported hardware bitmap mask blur. Software canvas uses BlurMaskFilter. API 31+ uses RenderEffect.
-- For preformatted strings, the upstream tokenization fallback uses locale symbols; arbitrary affixes, BiDi controls, supplementary digits, locale changes and accounting need parity tests. This is not the original ICU formatter API surface.
+- For preformatted strings, the upstream tokenization fallback uses locale symbols. Arabic/BiDi, supplementary digits, currency codes and accounting have regression coverage; arbitrary scripts, custom ligatures and variable fonts still need visual parity tests. This is not the original ICU formatter API surface.
 - Animation parity, frame pacing, typography baseline, raster partitioning, memory under rapid retargets, accessibility, font scaling, and animation scale must be verified on physical devices. The motion engine is unchanged but the renderer is new.
-- Initial MVP compiled and ran on the owner's Pixel emulator. The hardening changes require a new build, unit-test run and device validation. Do not treat this as a production release.
+- The hardening checks include JVM tests, lint, API 26 and Pixel emulator instrumentation, plus repeatable workload measurements. Physical-device 60/90/120 Hz pacing, attributed allocation/leak profiling and SwiftUI visual ground truth remain release gates. Do not treat emulator checks as a production-release certification.
 
 ## Upstream
 

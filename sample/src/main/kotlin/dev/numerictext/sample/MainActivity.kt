@@ -36,13 +36,30 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
+    private var benchmark: BenchmarkMetrics? = null
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent { MaterialTheme { Surface(Modifier.fillMaxSize()) { Demo() } } }
+        val benchmarkInterval = intent.getLongExtra("benchmark_interval_ms", -1L)
+        val benchmarkCount = intent.getIntExtra("benchmark_count", 1).coerceIn(1, 32)
+        val native = intent.getBooleanExtra("benchmark_native", false)
+        setContent { MaterialTheme { Surface(Modifier.fillMaxSize()) {
+            if (benchmarkInterval >= 0) StressScene(benchmarkInterval, benchmarkCount, native,
+                intent.getBooleanExtra("benchmark_structural", false)) else Demo()
+        } } }
+        if (benchmarkInterval >= 0) {
+            benchmark = BenchmarkMetrics(this, intent.getLongExtra("benchmark_duration_ms", 60_000L)
+                .coerceIn(1000L, 600_000L))
+        }
+    }
+
+    override fun onDestroy() {
+        benchmark?.close()
+        super.onDestroy()
     }
 }
 
 private enum class FormatMode { Currency, Code, Accounting, Decimal, Percent }
+private enum class StressMode { Counter, Reversals, Structure, Torture }
 
 private val locales = listOf(
     Locale.US, Locale.ITALY, Locale.FRANCE, Locale.GERMANY,
@@ -53,6 +70,8 @@ private val stressValues = longArrayOf(
     99_999, 100_000, -100_000, -99_999, 0, 1, -1, 999_999_999, 100_000_000,
     900_719_925_474_099L, -900_719_925_474_099L,
 )
+private val reversalValues = longArrayOf(123_456, 123_457, 123_456, 123_455)
+private val structuralValues = longArrayOf(99_900, 100_000, 100, -100, 0, 1)
 
 private fun formatter(locale: Locale, mode: FormatMode): NumberFormat {
     val number = when (mode) {
@@ -78,6 +97,7 @@ private fun formatter(locale: Locale, mode: FormatMode): NumberFormat {
 private fun Demo() {
     var cents by remember { mutableLongStateOf(99_999L) }
     var running by remember { mutableStateOf(false) }
+    var stressMode by remember { mutableStateOf(StressMode.Counter) }
     var intervalIndex by remember { mutableIntStateOf(0) }
     var localeIndex by remember { mutableIntStateOf(0) }
     var mode by remember { mutableStateOf(FormatMode.Currency) }
@@ -132,12 +152,18 @@ private fun Demo() {
     val size = listOf(24, 36, 56)[sizeIndex]
     val align = listOf(TextAlign.Start, TextAlign.Center, TextAlign.End)[alignIndex]
     val countsDown = listOf<Boolean?>(null, true, false)[directionIndex]
-    LaunchedEffect(running, interval) {
+    LaunchedEffect(running, interval, stressMode) {
         var i = 0
+        val random = Random(0)
         while (running) {
             delay(interval)
-            cents = if (i % 2 == 0) stressValues[(i / 2) % stressValues.size]
-                else Random.nextLong(-999_999_999, 999_999_999)
+            cents = when (stressMode) {
+                StressMode.Counter -> 123_400L + i % 10_000
+                StressMode.Reversals -> reversalValues[i % reversalValues.size]
+                StressMode.Structure -> structuralValues[i % structuralValues.size]
+                StressMode.Torture -> if (i % 2 == 0) stressValues[(i / 2) % stressValues.size]
+                    else random.nextLong(-999_999_999, 999_999_999)
+            }
             i++
         }
     }
@@ -188,6 +214,15 @@ private fun Demo() {
                 MaterialText("${interval}ms")
             }
         }
+        OutlinedButton(onClick = { stressMode = StressMode.entries[(stressMode.ordinal + 1) % StressMode.entries.size] }) {
+            MaterialText("Scenario: ${stressMode.name}")
+        }
+        MaterialText(when (stressMode) {
+            StressMode.Counter -> "Fixed format / increasing value"
+            StressMode.Reversals -> "Fixed format / alternating direction"
+            StressMode.Structure -> "Carry, shrink, sign and decimal changes"
+            StressMode.Torture -> "Extreme formats and overflow / deterministic seed"
+        }, style = MaterialTheme.typography.labelSmall)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedButton(onClick = { localeIndex = (localeIndex + 1) % locales.size }) {
                 MaterialText(locale.toLanguageTag())

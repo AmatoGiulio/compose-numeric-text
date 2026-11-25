@@ -28,6 +28,7 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.style.ResolvedTextDirection
 import androidx.compose.ui.text.style.TextAlign
 import com.numerictext.NumericRollEngine
+import com.numerictext.KeyedSlot
 import com.numerictext.TransitionLogic
 import com.numerictext.numericGeometry
 import java.text.DecimalFormatSymbols
@@ -58,6 +59,10 @@ internal class NumericTextNode(
     private val rasters = mutableMapOf<Int, Raster>()
     private var nextId = 1
     private var last: TextLayoutResult? = null
+    private var rejected: TextLayoutResult? = null
+    private var deferred: TextLayoutResult? = null
+    private var targetSlots = emptyList<KeyedSlot>()
+    private var structuralInFlight = false
     private var anchor = 0f
     private var alignMode = NumericRollEngine.ALIGN_LEFT
     private var baseline = 0f
@@ -69,6 +74,13 @@ internal class NumericTextNode(
     private var softwareFilter: PorterDuffColorFilter? = null
     private var framesSincePrune = 0
     private var hardware: HardwareRenderer? = null
+
+    internal val rasterCount: Int get() = rasters.size
+    internal val rasterBytes: Long get() = rasters.values.sumOf { it.bitmap.allocationByteCount.toLong() }
+    internal val isAnimating: Boolean get() = engine.isRunning
+    internal val hasFrameJob: Boolean get() = job?.isActive == true
+    internal val targetText: String get() = engine.targetText
+    internal val renderNodeCount: Int get() = hardware?.size ?: 0
 
     override fun onAttach() { transition.listener = { if (isAttached) invalidateDraw() } }
     override fun onDetach() {
@@ -94,6 +106,13 @@ internal class NumericTextNode(
     private fun reset() {
         job?.cancel(); job = null
         last = null
+        rejected = null
+        deferred = null
+        targetSlots = emptyList()
+        structuralInFlight = false
+        engine.reset(emptyList(), "", 1f, 0, 0f)
+        nextId = 1
+        time = 0L
         framesSincePrune = 0
         rasters.clear()
         masks.clear()
@@ -115,6 +134,9 @@ internal class NumericTextNode(
     }
 
     private fun sync(layout: TextLayoutResult): Boolean {
+        if (layout === last) return true
+        if (layout === rejected) return false
+        if (layout === deferred && engine.isRunning && structuralInFlight) return true
         val text = layout.layoutInput.text.text
         if (text.isEmpty() || text.codePointCount(0, text.length) > RenderBudget.MAX_CODE_POINTS ||
             !text.codePoints().anyMatch { Character.isDigit(it) } ||
@@ -123,40 +145,64 @@ internal class NumericTextNode(
             layout.layoutInput.placeholders.isNotEmpty() || layout.lineCount != 1 ||
             layout.hasVisualOverflow || layout.isLineEllipsized(0) ||
             layout.layoutInput.style.brush != null ||
+            (layout.layoutInput.style.drawStyle != null &&
+                layout.layoutInput.style.drawStyle != androidx.compose.ui.graphics.drawscope.Fill) ||
             (layout.layoutInput.style.shadow != null && layout.layoutInput.style.shadow != androidx.compose.ui.graphics.Shadow.None) ||
             (layout.layoutInput.style.background.isSpecified && layout.layoutInput.style.background.alpha > 0f) ||
             (layout.layoutInput.style.textDecoration != null &&
                 layout.layoutInput.style.textDecoration != androidx.compose.ui.text.style.TextDecoration.None)) {
-            if (last != null) reset()
+            reset()
+            rejected = layout
             return false
         }
-        if (layout === last) return true
         val old = last
         val oldText = old?.layoutInput?.text?.text
-        val geometry = layout.numericGeometry()
-        val symbols = DecimalFormatSymbols.getInstance(locale)
-        val slots = TransitionLogic.layoutKeyedSlots(text, symbols.groupingSeparator, symbols.decimalSeparator, symbols.minusSign, geometry)
-        if (slots.isEmpty()) { reset(); return false }
-        val raster = rasterize(layout, slots) ?: run { reset(); return false }
-        val id = nextId++
         val newMode = mode(layout)
         val shouldReset = old == null || oldText == text || newMode != alignMode ||
             old.layoutInput.style != layout.layoutInput.style ||
-            old.layoutInput.density != layout.layoutInput.density
+            old.layoutInput.density != layout.layoutInput.density ||
+            old.layoutInput.layoutDirection != layout.layoutInput.layoutDirection ||
+            old.multiParagraph.intrinsics.hasStaleResolvedFonts
         if (shouldReset) {
-            job?.cancel(); job = null
-            rasters.clear(); hardware?.clear()
+            reset()
+            last = layout
+            alignMode = newMode
+            return true
         }
-        // Rebase only under sustained resource pressure. Ordinary interruptions preserve the
-        // original engine history; pathological streams cannot accumulate an infinite queue.
-        if (!shouldReset && RenderBudget.shouldRebase(
-                rasters.size, rasters.values.sumOf { it.bitmap.allocationByteCount.toLong() },
-                raster.bitmap.allocationByteCount.toLong(),
-            )) {
-            engine.snapToTarget()
+        if (deferred != null && engine.isRunning && structuralInFlight) {
+            deferred = layout
+            return true
+        }
+        val size = rasterSize(layout) ?: run { reset(); rejected = layout; return false }
+        if (engine.isRunning && RenderBudget.shouldDefer(rasters.size, rasterBytes, size.bytes)) {
             prune()
-            hardware?.clear()
+            // Keep drawing the existing trajectory until room is available. The bridge keeps
+            // only the latest layout, so intermediate requests coalesce without a visual snap.
+            if (RenderBudget.shouldDefer(rasters.size, rasterBytes, size.bytes)) return true
         }
+        val symbols = DecimalFormatSymbols.getInstance(locale)
+        fun slotsFor(result: TextLayoutResult) = TransitionLogic.layoutKeyedSlots(
+            result.layoutInput.text.text, symbols.groupingSeparator, symbols.decimalSeparator,
+            symbols.minusSign, result.numericGeometry(),
+        )
+        // At rest retain only Compose's layout. Rasterize the source lazily on the first change.
+        if (rasters.isEmpty()) {
+            val sourceSlots = slotsFor(old!!)
+            val source = rasterize(old, sourceSlots) ?: run { reset(); rejected = layout; return false }
+            val sourceId = nextId++
+            rasters[sourceId] = source
+            engine.setAlignMode(newMode)
+            engine.reset(sourceSlots, oldText!!, source.lineHeight, sourceId, source.lineHeight * .5f)
+            targetSlots = sourceSlots
+        }
+        val slots = slotsFor(layout)
+        val structuralChange = !sameNumericStructure(targetSlots, slots)
+        if (engine.isRunning && structuralInFlight && structuralChange) {
+            deferred = layout
+            return true
+        }
+        val raster = rasterize(layout, slots) ?: run { reset(); rejected = layout; return false }
+        val id = nextId++
         rasters[id] = raster
         alignMode = newMode
         engine.setAlignMode(alignMode)
@@ -168,17 +214,31 @@ internal class NumericTextNode(
         }
         baseline = layout.firstBaseline
         last = layout
+        deferred = null
+        targetSlots = slots
+        structuralInFlight = structuralInFlight || structuralChange
         // Same timing and blur length as upstream. The engine itself is vendored unchanged.
         val blurLength = raster.lineHeight * .5f
-        if (shouldReset) engine.reset(slots, text, raster.lineHeight, id, blurLength)
-        else engine.setTarget(slots, text, numericDirection(oldText!!, text, locale, countsDown), raster.lineHeight, 320L, id, blurLength)
+        engine.setTarget(slots, text, numericDirection(oldText!!, text, locale, countsDown), raster.lineHeight, 320L, id, blurLength)
         prune()
         return true
     }
 
     private fun prune() {
+        if (!engine.isRunning) {
+            structuralInFlight = false
+            deferred = null
+            releaseGraphics()
+            return
+        }
         rasters.keys.retainAll(engine.referencedRasterIds())
         hardware?.retain(rasters.keys)
+    }
+
+    private fun releaseGraphics() {
+        hardware?.clear()
+        rasters.clear()
+        masks.clear()
     }
 
     private fun startFrames() {
@@ -209,19 +269,20 @@ internal class NumericTextNode(
                     invalidateDraw()
                 }
             }
-            engine.snapToTarget()
             prune()
-            hardware?.clear()
             invalidateDraw()
         }
     }
 
     override fun ContentDrawScope.draw() {
         val layout = transition.latest
-        if (layout == null || !sync(layout) || !engine.isRunning) { drawContent(); return }
-        if ((coroutineScope.coroutineContext[MotionDurationScale]?.scaleFactor ?: 1f) <= 0f) {
-            engine.snapToTarget(); prune(); drawContent(); return
+        val scale = coroutineScope.coroutineContext[MotionDurationScale]?.scaleFactor ?: 1f
+        if (scale <= 0f || !scale.isFinite()) {
+            if (last != null || engine.isRunning) reset()
+            drawContent()
+            return
         }
+        if (layout == null || !sync(layout) || !engine.isRunning) { drawContent(); return }
         val resolved = if (color.isSpecified) color else layout.layoutInput.style.color
         if (!resolved.isSpecified) { engine.snapToTarget(); prune(); drawContent(); return }
         startFrames()
@@ -279,6 +340,7 @@ private class HardwareRenderer {
     private val nodes = mutableMapOf<Key, CachedNode>()
     private val effects = BoundedCache<Int, RenderEffect>(64)
     private var frame = 0L
+    val size: Int get() = nodes.size
     fun beginFrame() { frame++ }
     fun endFrame() {
         if (frame % 8L != 0L) return

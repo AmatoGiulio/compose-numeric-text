@@ -19,4 +19,9 @@ dependencies {
     api("androidx.compose.material3:material3")
     implementation("androidx.compose.ui:ui-text")
     testImplementation("junit:junit:4.13.2")
+    androidTestImplementation("androidx.compose.ui:ui-test-junit4")
+    androidTestImplementation("androidx.test:runner:1.7.0")
+    // Older transitive Espresso uses InputManager reflection removed on recent Android.
+    androidTestImplementation("androidx.test.espresso:espresso-core:3.7.0")
+    debugImplementation("androidx.compose.ui:ui-test-manifest")
 }
