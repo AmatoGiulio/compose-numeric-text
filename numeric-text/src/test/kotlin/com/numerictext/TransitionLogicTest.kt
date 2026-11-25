@@ -346,10 +346,22 @@ class NumericRollEngineTest {
       newSlots.single { it.char == "€" }.key,
     )
 
-    val engine = NumericRollEngine()
+    var clock = 0L
+    val engine = NumericRollEngine().apply { clockNanos = { clock } }
     reset(engine, "\$1")
     target(engine, "€1", direction = 1, rasterId = 2)
-    advance(engine)
+
+    // Format changes intentionally delay the wave by 70 ms, plus the per-column
+    // phase delay. A simulated frame must advance both the clock and physics.
+    repeat(6) {
+      clock += 10_000_000L
+      advance(engine)
+    }
+    assertFalse(engine.samples().any { it.key == "P0" && it.ch == "€" })
+    repeat(10) {
+      clock += 10_000_000L
+      advance(engine)
+    }
 
     val samples = engine.samples().filter { it.key == "P0" }
     assertTrue(samples.any { it.ch == "€" })

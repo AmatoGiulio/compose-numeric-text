@@ -105,3 +105,7 @@ Under sustained retarget pressure the renderer bounds historical rasters to 24 a
 ## Upstream
 
 Pinned source: [`292550abd90170b88fdc760471bce254ce777d20`](https://github.com/AmatoGiulio/react-native-numeric-text/tree/292550abd90170b88fdc760471bce254ce777d20). Original MIT license and author attribution preserved. See upstream `docs/ARCHITECTURE.md` and `docs/METHODOLOGY.md` for the measurements.
+
+### Upstream test clock
+
+The imported `changedStructuralGlyph_rollsThroughTheSameColumn` test uses a deterministic virtual clock to account for the original engine's format-wave onset and per-column delay. The sync tool verifies the original Git blob after reversing this one documented test adaptation. Production engine sources are unchanged.
