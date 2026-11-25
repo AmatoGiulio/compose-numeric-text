@@ -88,6 +88,14 @@ fun Text(
             marker.countsDown,
         )
     } else base
+    val layoutCallback: ((TextLayoutResult) -> Unit)? = if (transition == null) {
+        onTextLayout
+    } else {
+        { layout: TextLayoutResult ->
+            transition.onTextLayout(layout)
+            onTextLayout?.invoke(layout)
+        }
+    }
     MaterialText(
         text = text,
         modifier = animationModifier,
@@ -95,10 +103,7 @@ fun Text(
         fontFamily = fontFamily, letterSpacing = letterSpacing, textDecoration = textDecoration,
         textAlign = textAlign, lineHeight = lineHeight, overflow = overflow, softWrap = softWrap,
         maxLines = maxLines, minLines = minLines, style = style,
-        onTextLayout = if (transition == null) onTextLayout else { layout ->
-            transition.onTextLayout(layout)
-            onTextLayout?.invoke(layout)
-        },
+        onTextLayout = layoutCallback,
     )
 }
 
