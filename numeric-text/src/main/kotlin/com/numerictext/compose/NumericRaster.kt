@@ -1,0 +1,51 @@
+package com.numerictext.compose
+
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Rect
+import androidx.compose.ui.graphics.Canvas as ComposeCanvas
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.TextLayoutResult
+import com.numerictext.KeyedSlot
+import kotlin.math.ceil
+import kotlin.math.roundToInt
+
+internal data class Slice(val source: Rect, val anchorX: Float)
+internal data class Raster(
+    val bitmap: Bitmap, val baseline: Float, val opticalCentre: Float,
+    val lineHeight: Float, val slices: Map<String, Slice>,
+)
+
+/** Render the entire shaped Compose paragraph once, then partition its visual glyph cells. */
+internal fun rasterize(layout: TextLayoutResult, slots: List<KeyedSlot>): Raster? {
+    val lineLeft = layout.getLineLeft(0)
+    val lineWidth = layout.getLineRight(0) - lineLeft
+    val top = layout.getLineTop(0)
+    val bottom = layout.getLineBottom(0)
+    val lineHeight = (bottom - top).coerceAtLeast(1f)
+    val bleed = ceil(lineHeight * .8f).toInt().coerceAtLeast(1)
+    val width = ceil(lineWidth).toInt().coerceAtLeast(1) + bleed * 2
+    val height = ceil(lineHeight).toInt().coerceAtLeast(1) + bleed * 2
+    if (width > 8192 || height > 2048 || width.toLong() * height > 4_000_000) return null
+    val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+    bitmap.density = Bitmap.DENSITY_NONE
+    val native = Canvas(bitmap)
+    native.translate(bleed - lineLeft, bleed - top)
+    // Paint from the already resolved Compose typeface/shaping, not one Text per digit.
+    layout.multiParagraph.paint(ComposeCanvas(native), color = Color.White)
+    val visual = slots.sortedBy { it.leftFromLeft }
+    val bounds = IntArray(visual.size + 1)
+    bounds[visual.size] = width
+    for (i in 1 until visual.size) {
+        val join = (visual[i - 1].rightFromLeft + visual[i].leftFromLeft) / 2f
+        bounds[i] = (bleed + join).roundToInt().coerceIn(bounds[i - 1], width)
+    }
+    val slices = buildMap {
+        visual.forEachIndexed { i, slot ->
+            val left = bounds[i]; val right = bounds[i + 1]
+            if (right > left) put(slot.key, Slice(Rect(left, 0, right, height), bleed + slot.centerFromLeft - left))
+        }
+    }
+    val baseline = bleed + layout.firstBaseline - top
+    return Raster(bitmap, baseline, (top + bottom) / 2f - layout.firstBaseline, lineHeight, slices)
+}

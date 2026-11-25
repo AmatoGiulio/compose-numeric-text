@@ -1,0 +1,274 @@
+package com.numerictext.compose
+
+import android.annotation.TargetApi
+import android.graphics.BlurMaskFilter
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffColorFilter
+import android.graphics.RectF
+import android.graphics.RenderEffect
+import android.graphics.RenderNode
+import android.graphics.Shader
+import android.os.Build
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.MotionDurationScale
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.ContentDrawScope
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.isSpecified
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.node.DrawModifierNode
+import androidx.compose.ui.node.ModifierNodeElement
+import androidx.compose.ui.node.invalidateDraw
+import androidx.compose.ui.platform.InspectorInfo
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.style.ResolvedTextDirection
+import androidx.compose.ui.text.style.TextAlign
+import com.numerictext.NumericRollEngine
+import com.numerictext.TransitionLogic
+import com.numerictext.numericGeometry
+import java.text.DecimalFormatSymbols
+import java.util.Locale
+import kotlin.math.ceil
+import kotlin.math.floor
+import kotlin.math.roundToInt
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+
+internal data class NumericTextElement(
+    val transition: NumericTextTransition, val color: Color, val locale: Locale,
+) : ModifierNodeElement<NumericTextNode>() {
+    override fun create() = NumericTextNode(transition, color, locale)
+    override fun update(node: NumericTextNode) = node.update(transition, color, locale)
+    override fun InspectorInfo.inspectableProperties() { name = "animateNumericText" }
+}
+
+internal class NumericTextNode(
+    private var transition: NumericTextTransition,
+    private var color: Color,
+    private var locale: Locale,
+) : Modifier.Node(), DrawModifierNode {
+    private var time = 0L
+    private val engine = NumericRollEngine().apply { clockNanos = { time } }
+    private val rasters = mutableMapOf<Int, Raster>()
+    private var nextId = 1
+    private var last: TextLayoutResult? = null
+    private var anchor = 0f
+    private var alignMode = NumericRollEngine.ALIGN_LEFT
+    private var baseline = 0f
+    private var job: Job? = null
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private val masks = mutableMapOf<Int, BlurMaskFilter>()
+    private var hardware: HardwareRenderer? = null
+
+    override fun onAttach() { transition.listener = { if (isAttached) invalidateDraw() } }
+    override fun onDetach() {
+        transition.listener = null
+        reset()
+    }
+    override fun onReset() { reset() }
+
+    fun update(next: NumericTextTransition, nextColor: Color, nextLocale: Locale) {
+        if (next !== transition || nextLocale != locale) {
+            transition.listener = null
+            reset()
+            transition = next
+            locale = nextLocale
+            if (isAttached) transition.listener = { if (isAttached) invalidateDraw() }
+        }
+        if (nextColor != color) hardware?.clear()
+        color = nextColor
+        invalidateDraw()
+    }
+
+    private fun reset() {
+        job?.cancel(); job = null
+        last = null
+        rasters.clear()
+        hardware?.clear()
+    }
+
+    private fun mode(layout: TextLayoutResult): Int {
+        val align = layout.layoutInput.style.textAlign
+        val rtl = layout.getParagraphDirection(0) == ResolvedTextDirection.Rtl
+        return when (align) {
+            TextAlign.Center -> NumericRollEngine.ALIGN_CENTER
+            TextAlign.Right -> NumericRollEngine.ALIGN_RIGHT
+            TextAlign.Left -> NumericRollEngine.ALIGN_LEFT
+            TextAlign.End -> if (rtl) NumericRollEngine.ALIGN_LEFT else NumericRollEngine.ALIGN_RIGHT
+            else -> if (rtl) NumericRollEngine.ALIGN_RIGHT else NumericRollEngine.ALIGN_LEFT
+        }
+    }
+
+    private fun sync(layout: TextLayoutResult): Boolean {
+        val text = layout.layoutInput.text.text
+        if (text.isEmpty() || !text.any(Char::isDigit) || layout.lineCount != 1 ||
+            layout.hasVisualOverflow || layout.isLineEllipsized(0) ||
+            layout.layoutInput.style.brush != null ||
+            (layout.layoutInput.style.shadow != null && layout.layoutInput.style.shadow != androidx.compose.ui.graphics.Shadow.None) ||
+            (layout.layoutInput.style.background.isSpecified && layout.layoutInput.style.background.alpha > 0f) ||
+            (layout.layoutInput.style.textDecoration != null &&
+                layout.layoutInput.style.textDecoration != androidx.compose.ui.text.style.TextDecoration.None)) {
+            if (last != null) reset()
+            return false
+        }
+        if (layout === last) return true
+        val old = last
+        val oldText = old?.layoutInput?.text?.text
+        val geometry = layout.numericGeometry()
+        val symbols = DecimalFormatSymbols.getInstance(locale)
+        val slots = TransitionLogic.layoutKeyedSlots(text, symbols.groupingSeparator, symbols.decimalSeparator, symbols.minusSign, geometry)
+        if (slots.isEmpty()) { reset(); return false }
+        val raster = rasterize(layout, slots) ?: run { reset(); return false }
+        val id = nextId++
+        val newMode = mode(layout)
+        val shouldReset = old == null || oldText == text || newMode != alignMode ||
+            old.layoutInput.style != layout.layoutInput.style ||
+            old.layoutInput.density != layout.layoutInput.density
+        if (shouldReset) {
+            job?.cancel(); job = null
+            rasters.clear(); hardware?.clear()
+        }
+        rasters[id] = raster
+        alignMode = newMode
+        engine.setAlignMode(alignMode)
+        val left = layout.getLineLeft(0); val right = layout.getLineRight(0)
+        anchor = when (alignMode) {
+            NumericRollEngine.ALIGN_CENTER -> (left + right) / 2f
+            NumericRollEngine.ALIGN_RIGHT -> right
+            else -> left
+        }
+        baseline = layout.firstBaseline
+        last = layout
+        // Same timing and blur length as upstream. The engine itself is vendored unchanged.
+        val blurLength = raster.lineHeight * .5f
+        if (shouldReset) engine.reset(slots, text, raster.lineHeight, id, blurLength)
+        else engine.setTarget(slots, text, numericDirection(oldText!!, text, locale), raster.lineHeight, 320L, id, blurLength)
+        prune()
+        return true
+    }
+
+    private fun prune() {
+        rasters.keys.retainAll(engine.referencedRasterIds())
+        hardware?.retain(rasters.keys)
+    }
+
+    private fun startFrames() {
+        if (job?.isActive == true || !engine.isRunning) return
+        job = coroutineScope.launch {
+            var previous: Long? = null
+            while (engine.isRunning) {
+                withFrameNanos { frame ->
+                    val scale = coroutineScope.coroutineContext[MotionDurationScale]?.scaleFactor ?: 1f
+                    if (scale <= 0f) engine.snapToTarget()
+                    else {
+                        val delta = previous?.let { (frame - it).coerceIn(0L, 64_000_000L) } ?: 0L
+                        val scaled = (delta / scale.toDouble()).toLong()
+                        time += scaled
+                        if (scaled > 0) engine.step(scaled / 1_000_000_000f)
+                    }
+                    previous = frame
+                    invalidateDraw()
+                }
+            }
+            engine.snapToTarget()
+            prune()
+            hardware?.clear()
+            invalidateDraw()
+        }
+    }
+
+    override fun ContentDrawScope.draw() {
+        val layout = transition.latest
+        if (layout == null || !sync(layout) || !engine.isRunning) { drawContent(); return }
+        if ((coroutineScope.coroutineContext[MotionDurationScale]?.scaleFactor ?: 1f) <= 0f) {
+            engine.snapToTarget(); prune(); drawContent(); return
+        }
+        val resolved = if (color.isSpecified) color else layout.layoutInput.style.color
+        if (!resolved.isSpecified) { engine.snapToTarget(); prune(); drawContent(); return }
+        startFrames()
+        val samples = engine.samples()
+        val tint = resolved.toArgb()
+        drawIntoCanvas { compose ->
+            val canvas = compose.nativeCanvas
+            for (role in NumericRollEngine.GlyphRole.entries) {
+                for (sample in samples) {
+                    if (sample.role != role || sample.alpha <= .004f) continue
+                    val raster = rasters[sample.rasterId] ?: continue
+                    val slice = raster.slices[sample.key] ?: continue
+                    val x = anchor + sample.x
+                    if (Build.VERSION.SDK_INT >= 31 && canvas.isHardwareAccelerated) {
+                        val renderer = hardware ?: HardwareRenderer().also { hardware = it }
+                        renderer.draw(canvas, sample, raster, slice, x, baseline, tint)
+                    } else drawBitmap(canvas, sample, raster, slice, x, tint)
+                }
+            }
+        }
+    }
+
+    private fun drawBitmap(canvas: Canvas, sample: NumericRollEngine.GlyphSample, raster: Raster, slice: Slice, x: Float, tint: Int) {
+        val y = baseline + sample.offsetY
+        val left = x - slice.anchorX; val top = y - raster.baseline
+        val rect = RectF(left, top, left + slice.source.width(), top + slice.source.height())
+        paint.alpha = (sample.alpha * 255).roundToInt().coerceIn(0, 255)
+        paint.colorFilter = PorterDuffColorFilter(tint, PorterDuff.Mode.SRC_IN)
+        // Hardware Canvas below API 31 does not reliably support BlurMaskFilter on bitmaps.
+        val bucket = blurBucket(sample.blurLengthPx)
+        paint.maskFilter = if (!canvas.isHardwareAccelerated && bucket > 0) masks.getOrPut(bucket) {
+            BlurMaskFilter(bucket / 8f, BlurMaskFilter.Blur.NORMAL)
+        } else null
+        canvas.save()
+        canvas.scale(sample.scaleX, sample.scaleY, x, y + raster.opticalCentre)
+        canvas.drawBitmap(raster.bitmap, slice.source, rect, paint)
+        canvas.restore()
+        paint.maskFilter = null
+    }
+}
+
+private fun blurBucket(length: Float): Int = if (length < .75f) 0 else (length * .5f * 8f).roundToInt().coerceIn(1, 480)
+
+@TargetApi(31)
+private class HardwareRenderer {
+    private data class Key(val rasterId: Int, val key: String, val renderId: Int, val tint: Int)
+    private val nodes = mutableMapOf<Key, RenderNode>()
+    private val effects = mutableMapOf<Int, RenderEffect>()
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    fun clear() { nodes.values.forEach { it.discardDisplayList() }; nodes.clear(); effects.clear() }
+    fun retain(ids: Set<Int>) {
+        val it = nodes.iterator()
+        while (it.hasNext()) { val entry = it.next(); if (entry.key.rasterId !in ids) { entry.value.discardDisplayList(); it.remove() } }
+    }
+    fun draw(canvas: Canvas, s: NumericRollEngine.GlyphSample, r: Raster, slice: Slice, x: Float, baseline: Float, tint: Int) {
+        val margin = ceil(r.lineHeight * .8f).toInt()
+        val w = slice.source.width() + 2 * margin; val h = slice.source.height() + 2 * margin
+        val left = x - slice.anchorX - margin; val top = baseline - r.baseline - margin
+        val bx = floor(left).toInt(); val by = floor(top).toInt()
+        val key = Key(s.rasterId, s.key, s.renderId, tint)
+        val node = nodes.getOrPut(key) {
+            RenderNode("numeric-glyph").apply {
+                setPosition(0, 0, w, h)
+                setHasOverlappingRendering(false)
+                val recording = beginRecording()
+                paint.colorFilter = PorterDuffColorFilter(tint, PorterDuff.Mode.SRC_IN)
+                recording.drawBitmap(r.bitmap, slice.source,
+                    RectF(margin.toFloat(), margin.toFloat(), (w-margin).toFloat(), (h-margin).toFloat()), paint)
+                endRecording()
+            }
+        }
+        node.setPosition(bx, by, bx + w, by + h)
+        node.pivotX = margin + slice.anchorX
+        node.pivotY = margin + r.baseline + r.opticalCentre
+        node.translationX = left - bx
+        node.translationY = top - by + s.offsetY
+        node.scaleX = s.scaleX; node.scaleY = s.scaleY
+        node.alpha = s.alpha.coerceIn(0f, 1f)
+        val bucket = blurBucket(s.blurLengthPx)
+        node.setRenderEffect(if (bucket == 0) null else effects.getOrPut(bucket) {
+            RenderEffect.createBlurEffect(bucket / 8f, bucket / 8f, Shader.TileMode.DECAL)
+        })
+        canvas.drawRenderNode(node)
+    }
+}
