@@ -28,6 +28,7 @@ import java.math.BigDecimal
 import java.text.DecimalFormat
 import java.text.NumberFormat
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.random.Random
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -37,6 +38,7 @@ import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
     private var benchmark: BenchmarkMetrics? = null
+    private val benchmarkUpdates = AtomicLong()
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val benchmarkInterval = intent.getLongExtra("benchmark_interval_ms", -1L)
@@ -44,11 +46,11 @@ class MainActivity : ComponentActivity() {
         val native = intent.getBooleanExtra("benchmark_native", false)
         setContent { MaterialTheme { Surface(Modifier.fillMaxSize()) {
             if (benchmarkInterval >= 0) StressScene(benchmarkInterval, benchmarkCount, native,
-                intent.getBooleanExtra("benchmark_structural", false)) else Demo()
+                intent.getBooleanExtra("benchmark_structural", false), benchmarkUpdates) else Demo()
         } } }
         if (benchmarkInterval >= 0) {
             benchmark = BenchmarkMetrics(this, intent.getLongExtra("benchmark_duration_ms", 60_000L)
-                .coerceIn(1000L, 600_000L))
+                .coerceIn(1000L, 600_000L), benchmarkUpdates)
         }
     }
 

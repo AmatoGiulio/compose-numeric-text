@@ -9,10 +9,13 @@ import android.os.Looper
 import android.view.FrameMetrics
 import android.view.Window
 import java.io.File
+import java.util.concurrent.atomic.AtomicLong
 import org.json.JSONObject
 
 /** Sample-only observer. ART counters cover the whole process, including this observer. */
-internal class BenchmarkMetrics(private val activity: Activity, private val durationMs: Long) : AutoCloseable {
+internal class BenchmarkMetrics(
+    private val activity: Activity, private val durationMs: Long, private val updates: AtomicLong,
+) : AutoCloseable {
     private val thread = HandlerThread("numeric-benchmark").apply { start() }
     private val worker = Handler(thread.looper)
     private val main = Handler(Looper.getMainLooper())
@@ -27,6 +30,7 @@ internal class BenchmarkMetrics(private val activity: Activity, private val dura
     private var dropped = 0
     private var before = emptyMap<String, String?>()
     private var started = 0L
+    private var updatesBefore = 0L
     @Suppress("DEPRECATION") // WindowManager.defaultDisplay is the API 26-compatible path.
     private val period = (1_000_000_000.0 / activity.windowManager.defaultDisplay.refreshRate).toLong()
     private val listener = Window.OnFrameMetricsAvailableListener { _, metrics, lost ->
@@ -43,11 +47,14 @@ internal class BenchmarkMetrics(private val activity: Activity, private val dura
     private val start = Runnable {
         before = Debug.getRuntimeStats()
         started = android.os.SystemClock.elapsedRealtime()
+        updatesBefore = updates.get()
         activity.window.addOnFrameMetricsAvailableListener(listener, worker)
         main.postDelayed(stop, durationMs)
     }
     private val stop = Runnable {
         activity.window.removeOnFrameMetricsAvailableListener(listener)
+        val elapsed = android.os.SystemClock.elapsedRealtime() - started
+        val inputUpdates = updates.get() - updatesBefore
         worker.post {
             val after: Map<String, String?> = Debug.getRuntimeStats()
             val sorted = durations.copyOf(count).apply { sort() }
@@ -75,7 +82,10 @@ internal class BenchmarkMetrics(private val activity: Activity, private val dura
                 .put("texts", activity.intent.getIntExtra("benchmark_count", 1))
                 .put("native", activity.intent.getBooleanExtra("benchmark_native", false))
                 .put("structural", activity.intent.getBooleanExtra("benchmark_structural", false))
-                .put("elapsed_ms", android.os.SystemClock.elapsedRealtime() - started)
+                .put("workload", if (activity.intent.getBooleanExtra("benchmark_structural", false)) "structural" else "counter")
+                .put("elapsed_ms", elapsed)
+                .put("input_updates", inputUpdates)
+                .put("input_updates_per_second", inputUpdates * 1000.0 / elapsed)
                 .put("frames", count).put("over_deadline", overDeadline).put("dropped_reports", dropped)
                 .put("frame_total_p50_ms", percentile(.5)).put("frame_total_p95_ms", percentile(.95))
                 .put("frame_total_p99_ms", percentile(.99))

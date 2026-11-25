@@ -20,7 +20,7 @@ def main():
     parser.add_argument('--counts', type=int, nargs='+', default=[1, 8], choices=range(1, 33))
     parser.add_argument('--intervals', type=int, nargs='+', default=[0, 8, 16, 33, 80], choices=[0, 8, 16, 33, 80])
     parser.add_argument('--native', action='store_true', help='Stock Material3 comparison')
-    parser.add_argument('--structural', action='store_true', help='Repeated format changes instead of fixed-format reversals')
+    parser.add_argument('--structural', action='store_true', help='Repeated format changes instead of a preformatted counter')
     parser.add_argument('--output', type=Path, default=Path('sample/build/benchmark'))
     args = parser.parse_args()
     if not 1 <= args.duration <= 600:
