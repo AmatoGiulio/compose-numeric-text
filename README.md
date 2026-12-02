@@ -2,7 +2,23 @@
 
 Native by design. Natural by default.
 
-A work-in-progress Android Jetpack Compose port of [react-native-numeric-text](https://github.com/AmatoGiulio/react-native-numeric-text). The original measured Kotlin transition engine is vendored byte-for-byte at a fixed Git commit. No React Native, AndroidView or reflection.
+An Android Jetpack Compose port of [react-native-numeric-text](https://github.com/AmatoGiulio/react-native-numeric-text). The original Kotlin transition engine is vendored byte-for-byte at a fixed Git commit.
+
+## Install from GitHub Releases
+
+Download and extract `compose-numeric-text-0.1.0-maven.zip` from [GitHub Releases](https://github.com/AmatoGiulio/compose-numeric-text/releases). The extracted directory containing `io/` is a Maven repository. Add it to `dependencyResolutionManagement.repositories` in `settings.gradle.kts`, alongside `google()` and `mavenCentral()`.
+
+```kotlin
+maven { url = uri("/absolute/path/to/extracted-repository") }
+```
+
+```kotlin
+dependencies {
+    implementation("io.github.amatogiulio:compose-numeric-text:0.1.0")
+}
+```
+
+To build the repository locally, run `./gradlew :numeric-text:publishReleasePublicationToReleaseStagingRepository`. The output is `numeric-text/build/maven`. For Maven Central staging, add `-PsignRelease` to sign the artifacts with your configured GnuPG key.
 
 ## API
 
@@ -34,57 +50,103 @@ Text(
 )
 ```
 
-Use one transition per text. For a formatted string in a locale different from the system format locale, the explicit overload accepts `locale = Locale.US` (or another locale). The library does not format numbers for you: it accepts the final string.
+Use one transition per text. For a formatted string in a locale different from the system format locale, the explicit overload accepts `locale = Locale.US` (or another locale). The library accepts the final formatted string. For right-aligned amounts, give the text a stable width and set `textAlign = TextAlign.End` so an extra leading digit can grow to the left without moving the text's right edge. Use `TextStyle(fontFeatureSettings = "tnum")` with fonts that support tabular figures to keep digit advances equal.
+
+Both the adapter and explicit bridge accept an optional format locale and an optional direction override (`countsDown = true` or `false`). Omit both for automatic direction and the system format locale.
+
+```kotlin
+Text(
+    text = "1.234,50 €",
+    modifier = Modifier.animateNumericText(locale = Locale.ITALY),
+)
+```
+
+The modifier alone on stock AndroidX Text remains unsupported: Compose exposes its shaped layout via the Text composable's `onTextLayout` callback, not a public draw-node traversal API. The adapter keeps the actual native text renderer and semantics. The explicit bridge should be placed after layout-changing modifiers so its draw coordinates match the text layout. This choice follows the public [Text callback contract](https://developer.android.com/reference/kotlin/androidx/compose/material3/package-summary) and [DrawModifierNode API](https://developer.android.com/reference/kotlin/androidx/compose/ui/node/DrawModifierNode); it does not query or replace accessibility actions to obtain renderer internals.
 
 ## Run
 
-Requirements: JDK 17, Android SDK 35, Gradle 8.9, Python 3. The project intentionally does not include Gradle wrapper binaries or an APK. Install Gradle 8.9 or use Android Studio with that Gradle distribution.
+Requirements: JDK 17, Android SDK 35, Gradle 8.9, Python 3. The Gradle wrapper is included. No APK is committed; the CI workflow builds a debug APK.
 
-1. Materialize the exact original engine and its tests before opening/syncing the project:
+1. Verify the checked-in original engine and adapted upstream tests:
 
 ```sh
-python3 tools/sync_upstream.py
+python3 tools/sync_upstream.py --check
 ```
 
-Alternatively, use a clone of the original repository (with the pinned commit available):
+To restore the pinned sources, run `python3 tools/sync_upstream.py`, or use a clone of the original repository (with the pinned commit available):
 
 ```sh
 python3 tools/sync_upstream.py --from ../react-native-numeric-text
 ```
 
-On Windows use `py -3 tools/sync_upstream.py` (or `python`). The script verifies each original Git blob SHA-1 and only writes files after every download passes. The three upstream Kotlin source files and two tests are **not pre-bundled** in this archive; syncing them is required once. The archive contains the new Compose adapter, renderer, Gradle modules and sample. The original engine is fetched, not reimplemented.
+On Windows use `py -3 tools/sync_upstream.py` (or `python`). The script verifies each original Git blob SHA-1 and only writes files after every download passes. Production engine sources are checked in unchanged. One deterministic upstream test-clock adaptation is documented below.
 
 2. Build and run:
 
 ```sh
-gradle :numeric-text:testDebugUnitTest :sample:assembleDebug
+./gradlew :numeric-text:testDebugUnitTest :sample:assembleDebug
 # with an emulator or device attached:
-gradle :sample:installDebug
+./gradlew :sample:installDebug
 ```
 
-Open `sample` in Android Studio to run interactively. Once the original files have been imported, commit them with the new repository if desired. `python3 tools/sync_upstream.py --check` verifies them. CI performs these same checks and build steps on GitHub Actions.
+On Windows use `.\\gradlew.bat` instead. Open the repository root in Android Studio and run the `sample` module. CI verifies upstream integrity, runs JVM tests and lint, builds the APK, and runs Compose instrumentation tests on API 26, 30 and 35 emulators.
+
+The GitHub-only device-test wrapper preserves Gradle's result and bounds emulator teardown. It first requests normal shutdown, then terminates a stuck emulator process only on the disposable runner; no AVD snapshots or userdata are reused. This handles API 26 emulator versions that keep the action alive after successful tests. Local devices use the normal Gradle commands above.
 
 ## Architecture
 
 - `Text.kt`: opt-in modifier marker, compatible Material3 Text adapter, explicit callback bridge.
 - `TextLineGeometry.kt`: adapts the actual Compose TextLayoutResult, including visual range geometry, to upstream `TransitionLogic`.
 - `NumericTextTimeline.kt` (synced): original persistent stack engine, spring integration, delayed waves, interruption and raster IDs.
-- `NumericRaster.kt`: paints the fully shaped paragraph once and partitions keyed raster cells; no per-glyph text composables.
-- `NumericTextNode.kt`: retains engine and rasters, schedules a frame-clock coroutine, invalidates only drawing, renders cached RenderNodes with Gaussian RenderEffects on Android 12+.
+- `NumericRaster.kt`: records the fully shaped paragraph in a native RenderNode on API 31+ hardware canvases and partitions keyed visual cells. Software and API 26–30 use paragraph bitmaps. No per-glyph text composables.
+- `NumericTextNode.kt`: retains engine and prepared paragraphs, schedules a frame-clock coroutine, invalidates only drawing, renders cached RenderNodes with Gaussian RenderEffects on Android 12+.
 - `NumericDirection.kt`: best-effort direction inference for preformatted strings, using the format locale; BigDecimal comparison avoids Double precision loss.
 
-Resting state draws the actual Compose text. TextLayoutResult changes trigger retargeting. MotionDurationScale is read from the coroutine context and a zero scale skips the animation. No snapshot state is updated each frame. The original engine uses a virtual monotonic clock advanced by Compose frames.
+Resting state draws the actual Compose text and retains no bitmaps, RenderNode display lists, historical geometry cache or blur effects. Source and destination paragraphs are prepared lazily when the text first changes. On API 31+ hardware canvases this creates no text bitmaps: native paragraph display lists feed clipped glyph nodes and RenderEffects. Glyph nodes keep their entry identity across raster updates; locale symbols and up to eight repeated shaped layouts are cached, with font-staleness and geometry checks. Identical supported or rejected layouts take a constant-time draw path. MotionDurationScale is read from the coroutine context and a zero scale skips preparation and animation. No snapshot state is updated each frame. The original engine uses a virtual monotonic clock advanced by Compose frames. Detach and lazy-node reset cancel the clock and release engine history and graphics resources. A switch from hardware recording to a software canvas settles to native text safely.
+
+## Validation lab
+
+The sample includes a native static reference, the adapter and explicit bridge, seven format locales, currency codes, accounting, decimals and percent, signed/zero/carry/huge values, 80/33/16/8 ms update stress, font families, font-file import (TTF/OTF, up to 16 MiB), weight, size, alignment and manual direction. The selected font size is the preview maximum. The demo reduces it when a value needs more width. Stress scenarios separate a fixed-format counter, direction reversals, structural changes, and deterministic extreme-format torture. The library falls back to native Text for unsupported or overflowing layouts.
+
+Under sustained retarget pressure the renderer bounds history to 24 prepared paragraphs per text. Bitmap paths have a 32 MiB retained-allocation budget; hardware paragraph histories are conservatively charged the same full-size pixel-equivalent budget, not presented as a measurement of native display-list memory. It estimates the incoming cost before preparing the paragraph. When the next paragraph would exceed that budget, it lets the current trajectory continue and retains only the newest requested layout until space becomes available, without snapping the engine.
+
+Repeated structural changes (column count, sign, separators or currency affixes) coalesce while a structural roll is in progress. Once one is deferred, further requests replace that pending layout until the current roll finishes. Ordinary same-structure retargets keep the upstream behavior. This avoids stacking incompatible horizontal column layouts into illegible overlapping text. It deliberately trades latency for legibility under structural overload; it does not display every intermediate request. Native semantics expose the latest requested string immediately. Font, density, style and direction changes reset to native text rather than replaying old typography. This overload policy is not a SwiftUI parity claim. GPU storage and Compose's own layouts are separate from the bitmap budget; multiple texts each have their own budget.
+
+### Repeatable checks and measurements
+
+```sh
+./gradlew :numeric-text:testDebugUnitTest :numeric-text:lintDebug :sample:assembleDebug
+# Requires a device/emulator; Android Compose, actual text shaping and drawing:
+./gradlew :numeric-text:connectedDebugAndroidTest
+
+# Install the non-debuggable, locally signed benchmark variant:
+./gradlew :sample:assembleBenchmark
+adb -s emulator-5554 install -r sample/build/outputs/apk/benchmark/sample-benchmark.apk
+# Run on one explicitly selected emulator:
+python tools/benchmark.py --serial emulator-5554 --duration 60 --counts 1 8
+python tools/benchmark.py --serial emulator-5554 --duration 60 --counts 8 --native
+python tools/benchmark.py --serial emulator-5554 --duration 180 --counts 8 --intervals 8 --structural
+```
+
+The sample-only benchmark warms up for five seconds, observes native Window FrameMetrics and process ART counters, and writes raw JSON plus `dumpsys meminfo` snapshots under `sample/build/benchmark`. The `benchmark` variant uses the library's release build, is non-debuggable and shell-profileable, uses a local debug signing key, and has its own app id (`dev.numerictext.sample.benchmark`), so it can coexist with the lab. Pass `--package dev.numerictext.sample` to measure the debug build explicitly. It uses a preformatted counter with 10,000 distinct fixed-format values by default; `--structural` runs radical format changes, and interval `0` is a resting baseline. Preformatting happens before warmup, and the counter exercises changing values beyond the eight-entry geometry cache. `--native` uses stock Material3 Text with the same workload. Results include the actual display rate, workload, debuggable status, frame duration and stage percentiles, missed per-frame deadlines, dropped observer reports, process allocation/GC deltas, heap sizes, source revision and dirty status. FrameMetrics total duration is not a direct measurement of display presentation intervals; ART counters include the whole sample and observer, not just the engine. Emulator numbers do not establish physical-device performance, exact engine-only allocation counts or absence of leaks.
+
+The input producer runs off the main thread against monotonic fixed-rate deadlines and records its actual update count and rate. Thus an overloaded UI does not silently slow the requested feed; compare the measured input rate with the requested interval, and expect Compose to coalesce values between display frames. Both workloads reserve the same vertical motion headroom, so adjacent numbers do not overlap their neighbors. The lab also reserves font-scaled headroom around animated references without changing the library's native Text footprint.
+
+JVM stress tests simulate 60/90/120 Hz with 8/16/33/80 ms input for a virtual minute per case. They verify finite samples, valid raster references, bounded history and convergence; they are not refresh-rate performance measurements. Device tests cover actual draw-only animation without recomposition, native pixels at rest, multiple texts, fallback, accessibility text, duration scale, typography/font scaling, LazyColumn reuse and structural coalescing.
 
 ## Prototype limitations / validation gates
 
 - No public API on stock Text currently exposes its layout directly to an arbitrary draw modifier. The no-argument modifier needs the supplied Text import; the explicit bridge is the alternative. This is not a drop-in extension to stock Material3 Text by itself.
-- Scope: plain String, single line, simple solid-color text. Multiline, ellipsized, overflowed text, brush, custom shadow, background or decoration fall back to native Text. AnnotatedString overload, Material2 adapter, Compose Multiplatform and Maven publishing are not included.
+- Scope: plain String, single line, simple solid-color text. Multiline, ellipsized, overflowed text, brush, custom shadow, background or decoration fall back to native Text. The API targets Android Material 3.
 - Layout follows the destination Text size; if width shrinks, exiting glyphs may draw beyond it or be clipped by an ancestor. Stable wrap-content width and parent clipping need device tests. A fixed-width container and TextAlign.Center/End are recommended for the sample.
 - On API 26–30 hardware canvas, blur is intentionally omitted rather than relying on unsupported hardware bitmap mask blur. Software canvas uses BlurMaskFilter. API 31+ uses RenderEffect.
-- For preformatted strings, the upstream tokenization fallback uses locale symbols; arbitrary affixes, BiDi controls, supplementary digits, locale changes and accounting need parity tests. This is not the original ICU formatter API surface.
-- Animation parity, frame pacing, typography baseline, raster partitioning, memory under rapid retargets, accessibility, font scaling, and animation scale must be verified on physical devices. The motion engine is unchanged but the renderer is new.
-- Build and Android tests have not been executed in the authoring environment (no Android SDK/Gradle and no direct access to raw GitHub downloads). The standalone direction helper has a smoke test. Do not treat this as a production release.
+- For preformatted strings, the upstream tokenization fallback uses locale symbols. Arabic/BiDi, supplementary digits, currency codes and accounting have regression coverage; arbitrary scripts, custom ligatures and variable fonts still need visual parity tests. This is not the original ICU formatter API surface.
+- The release checks cover normal numeric transitions and carries, graphics resource cleanup at rest, and consuming the published AAR from a separate app. High-refresh-rate and sustained retarget benchmarks are available for renderer diagnostics.
 
 ## Upstream
 
 Pinned source: [`292550abd90170b88fdc760471bce254ce777d20`](https://github.com/AmatoGiulio/react-native-numeric-text/tree/292550abd90170b88fdc760471bce254ce777d20). Original MIT license and author attribution preserved. See upstream `docs/ARCHITECTURE.md` and `docs/METHODOLOGY.md` for the measurements.
+
+### Upstream test clock
+
+The imported `changedStructuralGlyph_rollsThroughTheSameColumn` test uses a deterministic virtual clock to account for the original engine's format-wave onset and per-column delay. The sync tool verifies the original Git blob after reversing this one documented test adaptation. Production engine sources are unchanged.

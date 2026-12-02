@@ -21,4 +21,21 @@ class DirectionTest {
         assertNull(numericValue("not a number", Locale.US))
         assertEquals(-1, numericDirection("2", "-1", Locale.US))
     }
+    @Test fun localizedAffixesAreNotSigns() {
+        assertEquals(BigDecimal("1234.50"), numericValue("1.234,50 US-Dollar", Locale.GERMANY))
+        assertEquals(BigDecimal("-1234.50"), numericValue("−1.234,50 US-Dollar", Locale.GERMANY))
+        assertEquals(BigDecimal("-10.00"), numericValue(" \u200f($10.00) ", Locale.US))
+    }
+    @Test fun unicodeAndPrecision() {
+        assertEquals(BigDecimal("1234.50"), numericValue("1\u202f234,50 €", Locale.FRANCE))
+        assertEquals(BigDecimal("-1234.50"), numericValue("\u061c-١٬٢٣٤٫٥٠", Locale.forLanguageTag("ar-EG")))
+        assertEquals(-1, numericDirection("9007199254740993", "9007199254740992", Locale.US))
+        assertEquals(BigDecimal("12"), numericValue("𝟙𝟚", Locale.US))
+    }
+    @Test fun ambiguousInputAndExplicitDirection() {
+        assertNull(numericValue("1.2.3", Locale.US))
+        assertNull(numericValue("1.2,3", Locale.US))
+        assertEquals(-1, numericDirection("0", "1", Locale.US, countsDown = true))
+        assertEquals(1, numericDirection("2", "1", Locale.US, countsDown = false))
+    }
 }
