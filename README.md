@@ -2,20 +2,24 @@
 
 Native by design. Natural by default.
 
-An Android Jetpack Compose port of [react-native-numeric-text](https://github.com/AmatoGiulio/react-native-numeric-text). The original Kotlin transition engine is vendored byte-for-byte at a fixed Git commit.
+Compose Numeric Text is the Jetpack Compose counterpart to SwiftUI’s `.contentTransition(.numericText())`. It animates changes to formatted numbers such as balances, prices, and counters. The Android renderer uses the original Kotlin transition engine from [react-native-numeric-text](https://github.com/AmatoGiulio/react-native-numeric-text), vendored byte-for-byte at a fixed Git commit.
 
-## Install from GitHub Releases
+## Install from Maven Central
 
-Download and extract `compose-numeric-text-0.1.0-maven.zip` from [GitHub Releases](https://github.com/AmatoGiulio/compose-numeric-text/releases). The extracted directory containing `io/` is a Maven repository. Add it to `dependencyResolutionManagement.repositories` in `settings.gradle.kts`, alongside `google()` and `mavenCentral()`.
-
-```kotlin
-maven { url = uri("/absolute/path/to/extracted-repository") }
-```
+Keep `google()` and `mavenCentral()` in `dependencyResolutionManagement.repositories` in your `settings.gradle.kts`, then add the dependency to your app module.
 
 ```kotlin
 dependencies {
     implementation("io.github.amatogiulio:compose-numeric-text:0.1.0")
 }
+```
+
+### Install from GitHub Releases
+
+To install from a local Maven repository, download and extract `compose-numeric-text-0.1.0-maven.zip` from [GitHub Releases](https://github.com/AmatoGiulio/compose-numeric-text/releases). Add the extracted directory containing `io/` to `dependencyResolutionManagement.repositories` and use the same dependency coordinates.
+
+```kotlin
+maven { url = uri("/absolute/path/to/extracted-repository") }
 ```
 
 To build the repository locally, run `./gradlew :numeric-text:publishReleasePublicationToReleaseStagingRepository`. The output is `numeric-text/build/maven`. For Maven Central staging, add `-PsignRelease` to sign the artifacts with your configured GnuPG key.
