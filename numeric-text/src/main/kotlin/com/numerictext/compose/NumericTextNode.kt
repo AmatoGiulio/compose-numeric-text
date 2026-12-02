@@ -35,6 +35,7 @@ import com.numerictext.TransitionLogic
 import com.numerictext.numericGeometry
 import java.text.DecimalFormatSymbols
 import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.roundToInt
@@ -65,6 +66,7 @@ internal class NumericTextNode(
     internal var geometryPreparations = 0
         private set
     private var nextId = 1
+    private var initialRasterId = 0
     private var last: TextLayoutResult? = null
     private var rejected: TextLayoutResult? = null
     private var deferred: TextLayoutResult? = null
@@ -205,6 +207,7 @@ internal class NumericTextNode(
             val source = rasterize(old, sourceSlots, hardwareCanvas) ?: run { reset(); rejected = layout; return false }
             val sourceId = nextId++
             rasters[sourceId] = source
+            initialRasterId = sourceId
             engine.setAlignMode(newMode)
             engine.reset(sourceSlots, oldText!!, source.lineHeight, sourceId, source.lineHeight * .5f)
             targetSlots = sourceSlots
@@ -245,7 +248,7 @@ internal class NumericTextNode(
             releaseGraphics()
             return
         }
-        val ids = engine.referencedRasterIds()
+        val ids = engine.referencedRasterIds() + initialRasterId
         hardware?.retain(ids)
         val iterator = rasters.iterator()
         while (iterator.hasNext()) {
@@ -261,6 +264,7 @@ internal class NumericTextNode(
         hardware?.clear()
         rasters.values.forEach { it.paragraph?.clear() }
         rasters.clear()
+        initialRasterId = 0
         masks.clear()
         preparedSlots.clear()
     }
@@ -322,6 +326,7 @@ internal class NumericTextNode(
             return
         }
         val hardwareCanvas = Build.VERSION.SDK_INT >= 31 && drawContext.canvas.nativeCanvas.isHardwareAccelerated
+        val previous = last.takeUnless { engine.isRunning }
         if (layout == null || !sync(layout, hardwareCanvas) || !engine.isRunning) { drawContent(); return }
         if (!hardwareCanvas && rasters.values.any { it.bitmap == null }) {
             engine.snapToTarget(); prune(); drawContent(); return
@@ -329,6 +334,11 @@ internal class NumericTextNode(
         val resolved = if (color.isSpecified) color else layout.layoutInput.style.color
         if (!resolved.isSpecified) { engine.snapToTarget(); prune(); drawContent(); return }
         startFrames()
+        if (previous != null) {
+            // The first frame still belongs to the source line. Do not mix in destination slices.
+            drawIntoCanvas { previous.multiParagraph.paint(it, color = resolved) }
+            return
+        }
         val samples = engine.samples()
         val tint = resolved.toArgb()
         drawIntoCanvas { compose ->
@@ -337,14 +347,21 @@ internal class NumericTextNode(
                 hardware ?: HardwareRenderer().also { hardware = it }
             } else null
             renderer?.beginFrame()
+            val initialRaster = rasters[initialRasterId]
             for (role in NumericRollEngine.GlyphRole.entries) {
                 for (sample in samples) {
                     if (sample.role != role || sample.alpha <= .004f) continue
-                    val raster = rasters[sample.rasterId] ?: continue
-                    val slice = raster.slices[sample.key] ?: continue
                     val x = anchor + sample.x
-                    if (renderer != null) renderer.draw(canvas, sample, raster, slice, x, baseline, tint)
-                    else drawBitmap(canvas, sample, raster, slice, x, tint)
+                    val initialSlice = if (sample.stable) initialRaster?.slices?.get(sample.key) else null
+                    // A fixed column should keep its original glyph pixels across retargets.
+                    val staysInPlace = initialSlice != null && initialSlice.text == sample.ch &&
+                        abs(x - initialSlice.centreX) < .5f
+                    val rasterId = if (staysInPlace) initialRasterId else sample.rasterId
+                    val raster = rasters[rasterId] ?: continue
+                    val slice = raster.slices[sample.key] ?: continue
+                    val stableX = if (staysInPlace) slice.centreX else x
+                    if (renderer != null) renderer.draw(canvas, sample, rasterId, raster, slice, stableX, baseline, tint)
+                    else drawBitmap(canvas, sample, raster, slice, stableX, tint)
                 }
             }
             renderer?.endFrame()
@@ -412,7 +429,7 @@ private class HardwareRenderer {
             }
         }
     }
-    fun draw(canvas: Canvas, s: NumericRollEngine.GlyphSample, r: Raster, slice: Slice, x: Float, baseline: Float, tint: Int) {
+    fun draw(canvas: Canvas, s: NumericRollEngine.GlyphSample, rasterId: Int, r: Raster, slice: Slice, x: Float, baseline: Float, tint: Int) {
         val margin = ceil(r.lineHeight * .8f).toInt()
         // The paragraph bitmap already contains vertical blur bleed; do not add it twice.
         val w = slice.source.width() + 2 * margin; val h = slice.source.height()
@@ -430,8 +447,8 @@ private class HardwareRenderer {
         cached.used = frame
         val node = cached.node
         node.setPosition(bx, by, bx + w, by + h)
-        if (cached.rasterId != s.rasterId || !node.hasDisplayList()) {
-            cached.rasterId = s.rasterId
+        if (cached.rasterId != rasterId || !node.hasDisplayList()) {
+            cached.rasterId = rasterId
             if (this.tint != tint) {
                 this.tint = tint
                 paint.colorFilter = PorterDuffColorFilter(tint, PorterDuff.Mode.SRC_IN)

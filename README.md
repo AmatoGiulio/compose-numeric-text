@@ -2,7 +2,23 @@
 
 Native by design. Natural by default.
 
-A work-in-progress Android Jetpack Compose port of [react-native-numeric-text](https://github.com/AmatoGiulio/react-native-numeric-text). The original measured Kotlin transition engine is vendored byte-for-byte at a fixed Git commit. No React Native, AndroidView or reflection.
+An Android Jetpack Compose port of [react-native-numeric-text](https://github.com/AmatoGiulio/react-native-numeric-text). The original Kotlin transition engine is vendored byte-for-byte at a fixed Git commit.
+
+## Install from GitHub Releases
+
+Download and extract `compose-numeric-text-0.1.0-maven.zip` from [GitHub Releases](https://github.com/AmatoGiulio/compose-numeric-text/releases). The extracted directory containing `io/` is a Maven repository. Add it to `dependencyResolutionManagement.repositories` in `settings.gradle.kts`, alongside `google()` and `mavenCentral()`.
+
+```kotlin
+maven { url = uri("/absolute/path/to/extracted-repository") }
+```
+
+```kotlin
+dependencies {
+    implementation("io.github.amatogiulio:compose-numeric-text:0.1.0")
+}
+```
+
+To build the repository locally, run `./gradlew :numeric-text:publishReleasePublicationToReleaseStagingRepository`. The output is `numeric-text/build/maven`. For Maven Central staging, add `-PsignRelease` to sign the artifacts with your configured GnuPG key.
 
 ## API
 
@@ -34,7 +50,7 @@ Text(
 )
 ```
 
-Use one transition per text. For a formatted string in a locale different from the system format locale, the explicit overload accepts `locale = Locale.US` (or another locale). The library does not format numbers for you: it accepts the final string.
+Use one transition per text. For a formatted string in a locale different from the system format locale, the explicit overload accepts `locale = Locale.US` (or another locale). The library accepts the final formatted string. For right-aligned amounts, give the text a stable width and set `textAlign = TextAlign.End` so an extra leading digit can grow to the left without moving the text's right edge. Use `TextStyle(fontFeatureSettings = "tnum")` with fonts that support tabular figures to keep digit advances equal.
 
 Both the adapter and explicit bridge accept an optional format locale and an optional direction override (`countsDown = true` or `false`). Omit both for automatic direction and the system format locale.
 
@@ -90,7 +106,7 @@ Resting state draws the actual Compose text and retains no bitmaps, RenderNode d
 
 ## Validation lab
 
-The sample includes a native static reference, the adapter and explicit bridge, seven format locales, currency codes, accounting, decimals and percent, signed/zero/carry/huge values, 80/33/16/8 ms update stress, font families, font-file import (TTF/OTF, up to 16 MiB), weight, size, alignment and manual direction. Stress scenarios separate a fixed-format counter, direction reversals, structural changes, and deterministic extreme-format torture. Extremely long strings or text that does not fit fall back to native Text by design.
+The sample includes a native static reference, the adapter and explicit bridge, seven format locales, currency codes, accounting, decimals and percent, signed/zero/carry/huge values, 80/33/16/8 ms update stress, font families, font-file import (TTF/OTF, up to 16 MiB), weight, size, alignment and manual direction. The selected font size is the preview maximum. The demo reduces it when a value needs more width. Stress scenarios separate a fixed-format counter, direction reversals, structural changes, and deterministic extreme-format torture. The library falls back to native Text for unsupported or overflowing layouts.
 
 Under sustained retarget pressure the renderer bounds history to 24 prepared paragraphs per text. Bitmap paths have a 32 MiB retained-allocation budget; hardware paragraph histories are conservatively charged the same full-size pixel-equivalent budget, not presented as a measurement of native display-list memory. It estimates the incoming cost before preparing the paragraph. When the next paragraph would exceed that budget, it lets the current trajectory continue and retains only the newest requested layout until space becomes available, without snapping the engine.
 
@@ -121,12 +137,11 @@ JVM stress tests simulate 60/90/120 Hz with 8/16/33/80 ms input for a virtual mi
 ## Prototype limitations / validation gates
 
 - No public API on stock Text currently exposes its layout directly to an arbitrary draw modifier. The no-argument modifier needs the supplied Text import; the explicit bridge is the alternative. This is not a drop-in extension to stock Material3 Text by itself.
-- Scope: plain String, single line, simple solid-color text. Multiline, ellipsized, overflowed text, brush, custom shadow, background or decoration fall back to native Text. AnnotatedString overload, Material2 adapter, Compose Multiplatform and Maven publishing are not included.
+- Scope: plain String, single line, simple solid-color text. Multiline, ellipsized, overflowed text, brush, custom shadow, background or decoration fall back to native Text. The API targets Android Material 3.
 - Layout follows the destination Text size; if width shrinks, exiting glyphs may draw beyond it or be clipped by an ancestor. Stable wrap-content width and parent clipping need device tests. A fixed-width container and TextAlign.Center/End are recommended for the sample.
 - On API 26–30 hardware canvas, blur is intentionally omitted rather than relying on unsupported hardware bitmap mask blur. Software canvas uses BlurMaskFilter. API 31+ uses RenderEffect.
 - For preformatted strings, the upstream tokenization fallback uses locale symbols. Arabic/BiDi, supplementary digits, currency codes and accounting have regression coverage; arbitrary scripts, custom ligatures and variable fonts still need visual parity tests. This is not the original ICU formatter API surface.
-- Animation parity, frame pacing, typography baseline, raster partitioning, memory under rapid retargets, accessibility, font scaling, and animation scale must be verified on physical devices. The motion engine is unchanged but the renderer is new.
-- The hardening checks include JVM tests, lint, API 26 and Pixel emulator instrumentation, plus repeatable workload measurements. Physical-device 60/90/120 Hz pacing, attributed allocation/leak profiling and SwiftUI visual ground truth remain release gates. Do not treat emulator checks as a production-release certification.
+- The release checks cover normal numeric transitions and carries, graphics resource cleanup at rest, and consuming the published AAR from a separate app. High-refresh-rate and sustained retarget benchmarks are available for renderer diagnostics.
 
 ## Upstream
 

@@ -16,6 +16,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PixelMap
 import androidx.compose.ui.node.ModifierNodeElement
 import androidx.compose.ui.node.invalidateDraw
 import androidx.compose.ui.platform.InspectorInfo
@@ -413,7 +414,7 @@ class NumericTextNodeTest {
 
     @Test fun nativeDisplayListsPreserveStationaryGlyphPixelsAndTintDuringMotion() {
         org.junit.Assume.assumeTrue(android.os.Build.VERSION.SDK_INT >= 31)
-        val value = mutableStateOf("111111111111.11")
+        val value = mutableStateOf("111111111111.16")
         val native = mutableStateOf(false)
         val tint = Color(0x80552299)
         val probe = Probe(NumericTextTransition(), tint)
@@ -427,21 +428,92 @@ class NumericTextNodeTest {
             }
         }
         frame()
-        rule.runOnIdle { value.value = "111111111111.12" }
+        val root = rule.onNodeWithTag("root")
+        val source = root.captureToImage().toPixelMap()
+        rule.runOnIdle { value.value = "111111111111.17" }
         frame()
+        val onset = root.captureToImage().toPixelMap()
+        for (y in 0 until source.height) for (x in 0 until source.width) {
+            assertEquals("6 to 7 must start from the complete source line at $x,$y", source[x, y], onset[x, y])
+        }
         repeat(8) { frame() }
         rule.runOnIdle {
             assertTrue(probe.node.isAnimating)
             assertEquals(0, probe.node.bitmapCount)
             assertTrue(probe.node.renderNodeCount > 0)
         }
-        val actual = rule.onNodeWithTag("root").captureToImage().toPixelMap()
+        val actual = root.captureToImage().toPixelMap()
         rule.runOnIdle { native.value = true }
         frame()
-        val expected = rule.onNodeWithTag("root").captureToImage().toPixelMap()
+        val expected = root.captureToImage().toPixelMap()
         // Far from the changing final column and its blur, the stationary prefix stays native.
         for (y in 0 until actual.height) for (x in 0 until actual.width / 3) {
             assertEquals("stationary pixel $x,$y", expected[x, y], actual[x, y])
         }
+    }
+
+    @Test fun endAlignedAmountsKeepUnchangedDigitsStillDuringUpdatesAndCarry() {
+        val value = mutableStateOf("129.90")
+        val probe = Probe(NumericTextTransition())
+        rule.mainClock.autoAdvance = false
+        rule.setContent {
+            Box(Modifier.width(280.dp).height(72.dp).background(Color.White).testTag("amount")) {
+                MaterialText(value.value, Modifier.width(280.dp).then(probe), color = Color.Black,
+                    fontSize = 32.sp, fontFamily = FontFamily.Monospace, maxLines = 1,
+                    textAlign = TextAlign.End, onTextLayout = probe.transition::onTextLayout)
+            }
+        }
+
+        fun verifyUpdate(destination: String, unchangedIndex: Int) {
+            val root = rule.onNodeWithTag("amount")
+            val before = root.captureToImage().toPixelMap()
+            val glyph = rule.runOnIdle { probe.transition.latest!!.getBoundingBox(unchangedIndex) }
+            val firstPixel = (glyph.left + glyph.width / 8).toInt()
+            val lastPixel = (glyph.right - glyph.width / 8).toInt()
+            fun inkCentre(image: PixelMap): Pair<Double, Double> {
+                var sumX = 0L
+                var sumY = 0L
+                var count = 0
+                for (y in 0 until image.height) for (x in firstPixel until lastPixel) {
+                    // Track the glyph's solid ink independently of soft blur from adjacent columns.
+                    if (image[x, y].red < .5f) {
+                        sumX += x
+                        sumY += y
+                        count++
+                    }
+                }
+                assertTrue("Expected visible ink in $destination", count > 0)
+                return (sumX.toDouble() / count) to (sumY.toDouble() / count)
+            }
+            val (expectedX, expectedY) = inkCentre(before)
+            fun assertStationaryDigit() {
+                val (actualX, actualY) = inkCentre(root.captureToImage().toPixelMap())
+                assertEquals("Horizontal position of stationary digit in $destination", expectedX, actualX, .5)
+                assertEquals("Vertical position of stationary digit in $destination", expectedY, actualY, .5)
+            }
+            rule.runOnIdle { value.value = destination }
+            frame()
+            repeat(3) { sample ->
+                repeat(2) { frame() }
+                rule.runOnIdle { assertTrue("Animation to $destination at sample $sample", probe.node.isAnimating) }
+                assertStationaryDigit()
+            }
+            rule.mainClock.advanceTimeBy(3000)
+            rule.waitForIdle()
+            rule.runOnIdle {
+                assertFalse(probe.node.isAnimating)
+                assertEquals(0, probe.node.rasterCount)
+                assertEquals(0, probe.node.renderNodeCount)
+            }
+            assertStationaryDigit()
+        }
+
+        frame()
+        verifyUpdate("128.90", unchangedIndex = 0)
+        rule.runOnIdle { value.value = "999.90" }
+        frame()
+        rule.mainClock.advanceTimeBy(3000)
+        rule.waitForIdle()
+        verifyUpdate("1,000.90", unchangedIndex = 5)
     }
 }

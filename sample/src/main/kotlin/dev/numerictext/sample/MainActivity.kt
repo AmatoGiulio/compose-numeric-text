@@ -16,9 +16,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.numerictext.compose.Text
@@ -97,6 +100,34 @@ private fun formatter(locale: Locale, mode: FormatMode): NumberFormat {
 }
 
 @Composable
+private fun FitNumber(
+    text: String,
+    style: TextStyle,
+    content: @Composable (TextStyle) -> Unit,
+) {
+    val measurer = rememberTextMeasurer(cacheSize = 0)
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val width = constraints.maxWidth
+        val fittedSize = remember(text, style, width, measurer) {
+            fun fits(size: TextUnit): Boolean = measurer.measure(
+                text, style.copy(fontSize = size), softWrap = false, maxLines = 1,
+            ).size.width <= width
+
+            if (fits(style.fontSize)) style.fontSize else {
+                var low = 1
+                var high = style.fontSize.value.toInt()
+                while (low < high) {
+                    val next = (low + high + 1) / 2
+                    if (fits(next.sp)) low = next else high = next - 1
+                }
+                low.sp
+            }
+        }
+        content(style.copy(fontSize = fittedSize))
+    }
+}
+
+@Composable
 private fun Demo() {
     var cents by remember { mutableLongStateOf(99_999L) }
     var running by remember { mutableStateOf(false) }
@@ -153,7 +184,6 @@ private fun Demo() {
     val value = numberFormat.format(BigDecimal.valueOf(cents, if (mode == FormatMode.Percent) 4 else 2))
     val interval = intervals[intervalIndex]
     val size = listOf(24, 36, 56)[sizeIndex]
-    val motionHeadroom = with(LocalDensity.current) { size.sp.toDp() }
     val align = listOf(TextAlign.Start, TextAlign.Center, TextAlign.End)[alignIndex]
     val countsDown = listOf<Boolean?>(null, true, false)[directionIndex]
     LaunchedEffect(running, interval, stressMode) {
@@ -178,24 +208,25 @@ private fun Demo() {
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         MaterialText("NUMERIC TEXT / VALIDATION LAB", style = MaterialTheme.typography.labelMedium)
-        Text(
-            text = value,
-            modifier = Modifier.fillMaxWidth().padding(vertical = motionHeadroom)
-                .animateNumericText(locale = locale, countsDown = countsDown),
-            fontSize = size.sp,
+        val numberStyle = LocalTextStyle.current.copy(
+            fontSize = size.sp, lineHeight = TextUnit.Unspecified, textAlign = align, fontFeatureSettings = "tnum",
             fontFamily = fonts[fontIndex].second,
             fontWeight = if (bold) FontWeight.Bold else FontWeight.Normal,
-            textAlign = align,
-            maxLines = 1,
         )
-        // Static native reference: same shaping, color and destination layout.
-        MaterialText(
-            text = value, modifier = Modifier.fillMaxWidth(), fontSize = size.sp,
-            fontFamily = fonts[fontIndex].second,
-            fontWeight = if (bold) FontWeight.Bold else FontWeight.Normal,
-            textAlign = align, maxLines = 1,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        FitNumber(value, numberStyle) { fitted ->
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    text = value,
+                    modifier = Modifier.fillMaxWidth().padding(vertical = with(LocalDensity.current) { fitted.fontSize.toDp() })
+                        .animateNumericText(locale = locale, countsDown = countsDown),
+                    style = fitted, softWrap = false, maxLines = 1,
+                )
+                MaterialText(
+                    text = value, modifier = Modifier.fillMaxWidth(), style = fitted, softWrap = false, maxLines = 1,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
         MaterialText("Animated / static native reference", style = MaterialTheme.typography.labelSmall)
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             OutlinedButton(onClick = { cents -= 100 }) { MaterialText("−1") }
@@ -256,16 +287,19 @@ private fun Demo() {
         HorizontalDivider()
         MaterialText("Official Material3 Text / explicit bridge", style = MaterialTheme.typography.labelSmall)
         val transition = rememberNumericTextTransition()
-        MaterialText(
-            text = value,
-            modifier = Modifier.fillMaxWidth().padding(vertical = with(LocalDensity.current) { 24.sp.toDp() }).animateNumericText(
-                transition, MaterialTheme.colorScheme.onSurface, locale, countsDown,
-            ),
-            onTextLayout = transition::onTextLayout,
+        val bridgeStyle = MaterialTheme.typography.headlineSmall.copy(
             fontFamily = FontFamily.Monospace,
-            style = MaterialTheme.typography.headlineSmall,
+            lineHeight = TextUnit.Unspecified,
             textAlign = TextAlign.Center,
-            maxLines = 1,
         )
+        FitNumber(value, bridgeStyle) { fitted ->
+            MaterialText(
+                text = value,
+                modifier = Modifier.fillMaxWidth().padding(vertical = with(LocalDensity.current) { fitted.fontSize.toDp() })
+                    .animateNumericText(transition, MaterialTheme.colorScheme.onSurface, locale, countsDown),
+                onTextLayout = transition::onTextLayout,
+                style = fitted, softWrap = false, maxLines = 1,
+            )
+        }
     }
 }
