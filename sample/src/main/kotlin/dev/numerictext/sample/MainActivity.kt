@@ -3,8 +3,11 @@ package dev.numerictext.sample
 import android.graphics.Typeface
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -12,6 +15,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.material3.Text as MaterialText
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -21,9 +26,11 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.view.WindowCompat
 import com.numerictext.compose.Text
 import com.numerictext.compose.animateNumericText
 import com.numerictext.compose.rememberNumericTextTransition
@@ -48,10 +55,41 @@ class MainActivity : ComponentActivity() {
         val benchmarkInterval = intent.getLongExtra("benchmark_interval_ms", -1L).coerceIn(-1L, 60_000L)
         val benchmarkCount = intent.getIntExtra("benchmark_count", 1).coerceIn(1, 32)
         val native = intent.getBooleanExtra("benchmark_native", false)
-        setContent { MaterialTheme { Surface(Modifier.fillMaxSize()) {
-            if (benchmarkInterval >= 0) StressScene(benchmarkInterval, benchmarkCount, native,
-                intent.getBooleanExtra("benchmark_structural", false), benchmarkUpdates) else Demo()
-        } } }
+        if (benchmarkInterval < 0) enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+        )
+        setContent {
+            if (benchmarkInterval >= 0) {
+                MaterialTheme { Surface(Modifier.fillMaxSize()) {
+                    StressScene(benchmarkInterval, benchmarkCount, native,
+                        intent.getBooleanExtra("benchmark_structural", false), benchmarkUpdates)
+                } }
+            } else {
+                var page by rememberSaveable { mutableStateOf(SamplePage.Calculator) }
+                SideEffect {
+                    WindowCompat.getInsetsController(window, window.decorView).apply {
+                        isAppearanceLightStatusBars = page == SamplePage.Payment
+                        isAppearanceLightNavigationBars = page == SamplePage.Payment
+                    }
+                }
+                val backToCalculator = { page = SamplePage.Calculator }
+                BackHandler(page != SamplePage.Calculator, onBack = backToCalculator)
+                val calculatorState = rememberSaveableStateHolder()
+                when (page) {
+                    SamplePage.Lab -> MaterialTheme(colorScheme = darkColorScheme()) {
+                        Surface(Modifier.fillMaxSize()) { Demo(onBack = backToCalculator) }
+                    }
+                    SamplePage.Payment -> PaymentScreen(onBack = backToCalculator)
+                    SamplePage.Calculator -> calculatorState.SaveableStateProvider("calculator") {
+                        CalculatorScreen(
+                            onOpenPayment = { page = SamplePage.Payment },
+                            onOpenLab = { page = SamplePage.Lab },
+                        )
+                    }
+                }
+            }
+        }
         if (benchmarkInterval >= 0) {
             benchmark = BenchmarkMetrics(this, intent.getLongExtra("benchmark_duration_ms", 60_000L)
                 .coerceIn(1000L, 600_000L), benchmarkUpdates)
@@ -64,6 +102,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+private enum class SamplePage { Calculator, Payment, Lab }
 private enum class FormatMode { Currency, Code, Accounting, Decimal, Percent }
 private enum class StressMode { Counter, Reversals, Structure, Torture }
 
@@ -100,14 +139,16 @@ private fun formatter(locale: Locale, mode: FormatMode): NumberFormat {
 }
 
 @Composable
-private fun FitNumber(
+internal fun FitNumber(
     text: String,
     style: TextStyle,
+    reservedWidth: Dp = 0.dp,
     content: @Composable (TextStyle) -> Unit,
 ) {
     val measurer = rememberTextMeasurer(cacheSize = 0)
+    val reservedPixels = with(LocalDensity.current) { reservedWidth.roundToPx() }
     BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val width = constraints.maxWidth
+        val width = (constraints.maxWidth - reservedPixels).coerceAtLeast(0)
         val fittedSize = remember(text, style, width, measurer) {
             fun fits(size: TextUnit): Boolean = measurer.measure(
                 text, style.copy(fontSize = size), softWrap = false, maxLines = 1,
@@ -128,7 +169,7 @@ private fun FitNumber(
 }
 
 @Composable
-private fun Demo() {
+private fun Demo(onBack: () -> Unit) {
     var cents by remember { mutableLongStateOf(99_999L) }
     var running by remember { mutableStateOf(false) }
     var stressMode by remember { mutableStateOf(StressMode.Counter) }
@@ -207,6 +248,7 @@ private fun Demo() {
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        TextButton(onClick = onBack) { MaterialText("Back to calculator") }
         MaterialText("NUMERIC TEXT / VALIDATION LAB", style = MaterialTheme.typography.labelMedium)
         val numberStyle = LocalTextStyle.current.copy(
             fontSize = size.sp, lineHeight = TextUnit.Unspecified, textAlign = align, fontFeatureSettings = "tnum",

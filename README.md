@@ -2,7 +2,7 @@
 
 Native by design. Natural by default.
 
-Compose Numeric Text is the Jetpack Compose counterpart to SwiftUI’s `.contentTransition(.numericText())`. It animates changes to formatted numbers such as balances, prices, and counters. The Android renderer uses the original Kotlin transition engine from [react-native-numeric-text](https://github.com/AmatoGiulio/react-native-numeric-text), vendored byte-for-byte at a fixed Git commit.
+Compose Numeric Text is the Jetpack Compose counterpart to SwiftUI’s `.contentTransition(.numericText())`. It animates changes to formatted numbers such as balances, prices, and counters. The Android renderer uses a pinned version of the Kotlin transition engine from [react-native-numeric-text](https://github.com/AmatoGiulio/react-native-numeric-text), with a local patch for responsive input.
 
 ## Install from Maven Central
 
@@ -67,6 +67,10 @@ Text(
 
 The modifier alone on stock AndroidX Text remains unsupported: Compose exposes its shaped layout via the Text composable's `onTextLayout` callback, not a public draw-node traversal API. The adapter keeps the actual native text renderer and semantics. The explicit bridge should be placed after layout-changing modifiers so its draw coordinates match the text layout. This choice follows the public [Text callback contract](https://developer.android.com/reference/kotlin/androidx/compose/material3/package-summary) and [DrawModifierNode API](https://developer.android.com/reference/kotlin/androidx/compose/ui/node/DrawModifierNode); it does not query or replace accessibility actions to obtain renderer internals.
 
+Use `Modifier.animateNumericText(responsive = true)` on values driven by a keypad or other direct input. Both overloads support this option. Each drawn value immediately retargets the roll, including when the digit count or separators change. If the renderer reaches its graphics budget, it displays the latest value as native text.
+
+On the `Text` adapter, `Modifier.animateNumericText(animateInitial = true)` also rolls the first value into view.
+
 ## Run
 
 Requirements: JDK 17, Android SDK 35, Gradle 8.9, Python 3. The Gradle wrapper is included. No APK is committed; the CI workflow builds a debug APK.
@@ -83,7 +87,7 @@ To restore the pinned sources, run `python3 tools/sync_upstream.py`, or use a cl
 python3 tools/sync_upstream.py --from ../react-native-numeric-text
 ```
 
-On Windows use `py -3 tools/sync_upstream.py` (or `python`). The script verifies each original Git blob SHA-1 and only writes files after every download passes. Production engine sources are checked in unchanged. One deterministic upstream test-clock adaptation is documented below.
+On Windows use `py -3 tools/sync_upstream.py` (or `python`). The script verifies each original Git blob SHA-1 and only writes files after every download passes. It applies the responsive-input patch and the test-clock adaptation described below.
 
 2. Build and run:
 
@@ -110,11 +114,15 @@ Resting state draws the actual Compose text and retains no bitmaps, RenderNode d
 
 ## Validation lab
 
+The demo opens with a Material 3 Expressive calculator. The expression updates as plain text above a larger live result animated by Compose Numeric Text. Open **Lab** from the calculator menu to reach the validation controls. The keypad uses [Material Symbols Rounded](https://github.com/google/material-design-icons) for its icons.
+
+Open **Payment** from the same menu and select USD, EUR or GBP from the split-button menu next to Alex. The available balance starts at €15,000 and uses the latest ECB reference rates for USD and GBP. Tap the wallet icon to see the date of the rate used. The available balance rolls alongside the payment amount, and **Continue** opens a simulated receipt. The keypad morphs from a capsule to Material 3's Sunny shape. The Wallet uses Bricolage Grotesque across the interface. Font licenses are included in the sample assets.
+
 The sample includes a native static reference, the adapter and explicit bridge, seven format locales, currency codes, accounting, decimals and percent, signed/zero/carry/huge values, 80/33/16/8 ms update stress, font families, font-file import (TTF/OTF, up to 16 MiB), weight, size, alignment and manual direction. The selected font size is the preview maximum. The demo reduces it when a value needs more width. Stress scenarios separate a fixed-format counter, direction reversals, structural changes, and deterministic extreme-format torture. The library falls back to native Text for unsupported or overflowing layouts.
 
 Under sustained retarget pressure the renderer bounds history to 24 prepared paragraphs per text. Bitmap paths have a 32 MiB retained-allocation budget; hardware paragraph histories are conservatively charged the same full-size pixel-equivalent budget, not presented as a measurement of native display-list memory. It estimates the incoming cost before preparing the paragraph. When the next paragraph would exceed that budget, it lets the current trajectory continue and retains only the newest requested layout until space becomes available, without snapping the engine.
 
-Repeated structural changes (column count, sign, separators or currency affixes) coalesce while a structural roll is in progress. Once one is deferred, further requests replace that pending layout until the current roll finishes. Ordinary same-structure retargets keep the upstream behavior. This avoids stacking incompatible horizontal column layouts into illegible overlapping text. It deliberately trades latency for legibility under structural overload; it does not display every intermediate request. Native semantics expose the latest requested string immediately. Font, density, style and direction changes reset to native text rather than replaying old typography. This overload policy is not a SwiftUI parity claim. GPU storage and Compose's own layouts are separate from the bitmap budget; multiple texts each have their own budget.
+With the default timing, repeated structural changes (column count, sign, separators or currency affixes) coalesce while a structural roll is in progress. Once one is deferred, further requests replace that pending layout until the current roll finishes. Ordinary same-structure retargets keep the upstream behavior. This avoids stacking incompatible horizontal column layouts into illegible overlapping text. Native semantics expose the latest requested string immediately. Font, density, style and direction changes reset to native text rather than replaying old typography. This overload policy is not a SwiftUI parity claim. GPU storage and Compose's own layouts are separate from the bitmap budget; multiple texts each have their own budget.
 
 ### Repeatable checks and measurements
 
@@ -153,4 +161,4 @@ Pinned source: [`292550abd90170b88fdc760471bce254ce777d20`](https://github.com/A
 
 ### Upstream test clock
 
-The imported `changedStructuralGlyph_rollsThroughTheSameColumn` test uses a deterministic virtual clock to account for the original engine's format-wave onset and per-column delay. The sync tool verifies the original Git blob after reversing this one documented test adaptation. Production engine sources are unchanged.
+The imported `changedStructuralGlyph_rollsThroughTheSameColumn` test uses a deterministic virtual clock to account for the original engine's format-wave onset and per-column delay. The renderer's responsive mode opts into the engine patch that schedules all columns of the current target for immediate processing. The sync tool verifies the original Git blobs after reversing both patches.
