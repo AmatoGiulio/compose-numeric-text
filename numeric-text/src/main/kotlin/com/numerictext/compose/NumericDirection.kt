@@ -59,9 +59,12 @@ internal fun numericDirection(old: String, next: String, locale: Locale, countsD
     return numericDirection(old, next, DecimalFormatSymbols.getInstance(locale), null)
 }
 
-internal fun numericDirection(old: String, next: String, symbols: DecimalFormatSymbols, countsDown: Boolean?): Int {
+internal fun numericDirection(
+    old: String, next: String, symbols: DecimalFormatSymbols, countsDown: Boolean?,
+    oldSymbols: DecimalFormatSymbols = symbols,
+): Int {
     if (countsDown != null) return if (countsDown) -1 else 1
-    val a = numericValue(old, symbols)
+    val a = numericValue(old, oldSymbols)
     val b = numericValue(next, symbols)
     return if (a != null && b != null && b < a) -1 else 1
 }

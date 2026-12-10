@@ -25,11 +25,28 @@ import java.util.Locale
 fun Modifier.animateNumericText(
     locale: Locale? = null,
     countsDown: Boolean? = null,
-): Modifier = then(NumericTextMarker(locale, countsDown))
+): Modifier = animateNumericText(locale, countsDown, responsive = false)
+
+/** When [responsive] is true, start each roll as soon as the new value is drawn. */
+fun Modifier.animateNumericText(
+    locale: Locale? = null,
+    countsDown: Boolean? = null,
+    responsive: Boolean,
+): Modifier = animateNumericText(locale, countsDown, responsive, animateInitial = false)
+
+/** Opt into rolling the first numeric value into view when the text enters composition. */
+fun Modifier.animateNumericText(
+    locale: Locale? = null,
+    countsDown: Boolean? = null,
+    responsive: Boolean = false,
+    animateInitial: Boolean,
+): Modifier = then(NumericTextMarker(locale, countsDown, responsive, animateInitial))
 
 private data class NumericTextMarker(
     val locale: Locale?,
     val countsDown: Boolean?,
+    val responsive: Boolean,
+    val animateInitial: Boolean,
 ) : ModifierNodeElement<UnboundMarkerNode>() {
     override fun create() = UnboundMarkerNode()
     override fun update(node: UnboundMarkerNode) = Unit
@@ -82,11 +99,13 @@ fun Text(
     }
     val transition = if (marker != null) rememberNumericTextTransition() else null
     val animationModifier = if (transition != null && marker != null) {
-        base.animateNumericText(
+        base.then(NumericTextElement(
             transition, resolvedColor,
             marker.locale ?: Locale.getDefault(Locale.Category.FORMAT),
             marker.countsDown,
-        )
+            marker.responsive,
+            marker.animateInitial,
+        ))
     } else base
     val layoutCallback: ((TextLayoutResult) -> Unit)? = if (transition == null) {
         onTextLayout
@@ -127,4 +146,13 @@ fun Modifier.animateNumericText(
     color: Color = Color.Unspecified,
     locale: Locale = Locale.getDefault(Locale.Category.FORMAT),
     countsDown: Boolean? = null,
-): Modifier = then(NumericTextElement(transition, color, locale, countsDown))
+): Modifier = animateNumericText(transition, color, locale, countsDown, responsive = false)
+
+/** Layout bridge with optional immediate retargeting for values driven by user input. */
+fun Modifier.animateNumericText(
+    transition: NumericTextTransition,
+    color: Color = Color.Unspecified,
+    locale: Locale = Locale.getDefault(Locale.Category.FORMAT),
+    countsDown: Boolean? = null,
+    responsive: Boolean,
+): Modifier = then(NumericTextElement(transition, color, locale, countsDown, responsive))

@@ -221,6 +221,7 @@ internal class NumericRollEngine {
     animationDurationMs: Long,
     rasterId: Int,
     blurLengthPx: Float,
+    immediate: Boolean = false,
   ) {
     lineHeightPx = max(1f, lineHeight)
     maxBlurLengthPx = max(0f, blurLengthPx)
@@ -380,7 +381,8 @@ internal class NumericRollEngine {
         (affixDelaySeconds(column, kind).toDouble() * 1_000_000_000.0).toLong()
 
       val requestedDueNanos =
-        eventNanos + formatOnsetNanos + digitLeadNanos + affixDelayNanos + waveDelayNanos
+        if (immediate) eventNanos
+        else eventNanos + formatOnsetNanos + digitLeadNanos + affixDelayNanos + waveDelayNanos
       val previousPending = column.pending.lastOrNull()
 
       val dueAtNanos =

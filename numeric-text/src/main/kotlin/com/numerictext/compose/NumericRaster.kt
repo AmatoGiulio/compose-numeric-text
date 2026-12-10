@@ -2,6 +2,7 @@ package com.numerictext.compose
 
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.Paint
 import android.graphics.Rect
 import android.annotation.TargetApi
 import android.graphics.RenderNode
@@ -14,11 +15,27 @@ import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.roundToInt
 
-internal data class Slice(val source: Rect, val anchorX: Float, val centreX: Float, val text: String)
+internal data class HorizontalInk(val left: Float, val right: Float)
+
+internal class RasterGlyphs(private val text: String, private val paint: Paint, private val baseline: Float) {
+    class Run(val start: Int, val end: Int, val origin: Float)
+
+    fun draw(canvas: Canvas, run: Run, tint: Int, opacity: Float = 1f, mask: android.graphics.MaskFilter? = null) {
+        paint.color = tint
+        paint.alpha = (paint.alpha * opacity).roundToInt().coerceIn(0, 255)
+        paint.maskFilter = mask
+        canvas.drawTextRun(text, run.start, run.end, 0, text.length, run.origin, baseline, false, paint)
+    }
+}
+
+internal data class Slice(
+    val source: Rect, val anchorX: Float, val centreX: Float, val text: String,
+    val run: RasterGlyphs.Run? = null,
+)
 internal data class Raster(
     val bitmap: Bitmap?, val paragraph: HardwareParagraph?, val estimatedBytes: Long,
     val baseline: Float, val opticalCentre: Float,
-    val lineHeight: Float, val slices: Map<String, Slice>,
+    val lineHeight: Float, val slices: Map<String, Slice>, val glyphs: RasterGlyphs?,
 )
 
 internal data class RasterSize(val width: Int, val height: Int, val bleed: Int) {
@@ -37,7 +54,13 @@ internal fun rasterSize(layout: TextLayoutResult): RasterSize? {
 }
 
 /** Keep native text display lists on hardware; software canvases use a paragraph bitmap. */
-internal fun rasterize(layout: TextLayoutResult, slots: List<KeyedSlot>, hardware: Boolean = false): Raster? {
+internal fun rasterize(
+    layout: TextLayoutResult,
+    slots: List<KeyedSlot>,
+    hardware: Boolean = false,
+    glyphInk: ((KeyedSlot) -> HorizontalInk?)? = null,
+    textPaint: Paint? = null,
+): Raster? {
     val lineLeft = layout.getLineLeft(0)
     val top = layout.getLineTop(0)
     val bottom = layout.getLineBottom(0)
@@ -58,23 +81,46 @@ internal fun rasterize(layout: TextLayoutResult, slots: List<KeyedSlot>, hardwar
     val visual = slots.sortedBy { it.leftFromLeft }
     val lineOffset = lineLeft - originX
     val bounds = IntArray(visual.size + 1)
+    val ink = glyphInk?.let { measure -> visual.map(measure) }
+    val isolated = BooleanArray(visual.size)
     bounds[visual.size] = width
     for (i in 1 until visual.size) {
         val join = (visual[i - 1].rightFromLeft + visual[i].leftFromLeft) / 2f
-        bounds[i] = (lineOffset + join).roundToInt().coerceIn(bounds[i - 1], width)
+        val cut = (lineOffset + join).roundToInt()
+        val afterPreviousInk = ink?.get(i - 1)?.let { ceil(lineOffset + it.right).toInt() } ?: bounds[i - 1]
+        val beforeNextInk = ink?.get(i)?.let { floor(lineOffset + it.left).toInt() } ?: width
+        // A kerned advance can end inside its glyph. Keep the whole glyph on its own side of the cut.
+        val adjusted = if (afterPreviousInk <= beforeNextInk) {
+            cut.coerceIn(afterPreviousInk, beforeNextInk)
+        } else {
+            // A vertical clip cannot separate overlapping ink. Record both glyphs with their shaping context.
+            isolated[i - 1] = true
+            isolated[i] = true
+            cut
+        }
+        bounds[i] = adjusted.coerceIn(bounds[i - 1], width)
     }
     val slices = buildMap {
         visual.forEachIndexed { i, slot ->
-            val left = bounds[i]; val right = bounds[i + 1]
+            val ownInk = ink?.get(i).takeIf { isolated[i] }
+            val left = ownInk?.let { (floor(lineOffset + it.left).toInt() - 2).coerceAtLeast(0) } ?: bounds[i]
+            val right = ownInk?.let { (ceil(lineOffset + it.right).toInt() + 2).coerceAtMost(width) } ?: bounds[i + 1]
+            val run = ownInk?.let {
+                RasterGlyphs.Run(slot.utf16Start, slot.utf16End,
+                    layout.getHorizontalPosition(slot.utf16Start, usePrimaryDirection = true) - originX)
+            }
             if (right > left) put(slot.key, Slice(
                 Rect(left, 0, right, height), lineOffset + slot.centerFromLeft - left,
-                lineLeft + slot.centerFromLeft, slot.char,
+                lineLeft + slot.centerFromLeft, slot.char, run,
             ))
         }
     }
     val baseline = bleed + layout.firstBaseline - top
+    val glyphs = if (textPaint != null && isolated.any { it }) {
+        RasterGlyphs(layout.layoutInput.text.text, Paint(textPaint), baseline)
+    } else null
     return Raster(bitmap, paragraph, width.toLong() * height * 4, baseline,
-        (top + bottom) / 2f - layout.firstBaseline, lineHeight, slices)
+        (top + bottom) / 2f - layout.firstBaseline, lineHeight, slices, glyphs)
 }
 
 @TargetApi(31)

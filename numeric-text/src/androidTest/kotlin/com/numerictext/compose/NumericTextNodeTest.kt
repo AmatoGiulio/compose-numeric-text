@@ -21,6 +21,7 @@ import androidx.compose.ui.node.ModifierNodeElement
 import androidx.compose.ui.node.invalidateDraw
 import androidx.compose.ui.platform.InspectorInfo
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.ExperimentalTestApi
@@ -32,6 +33,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -48,10 +50,15 @@ class NumericTextNodeTest {
     private val motion = object : MotionDurationScale { override var scaleFactor = 1f }
     @get:Rule val rule = createComposeRule(effectContext = motion)
 
-    private class Probe(val transition: NumericTextTransition, val tint: Color = Color.Black) : ModifierNodeElement<NumericTextNode>() {
+    private class Probe(
+        val transition: NumericTextTransition,
+        val tint: Color = Color.Black,
+        val responsive: Boolean = false,
+        val animateInitial: Boolean = false,
+    ) : ModifierNodeElement<NumericTextNode>() {
         lateinit var node: NumericTextNode
-        override fun create() = NumericTextNode(transition, tint, Locale.US, null).also { node = it }
-        override fun update(node: NumericTextNode) = node.update(transition, tint, Locale.US, null)
+        override fun create() = NumericTextNode(transition, tint, Locale.US, null, responsive, animateInitial).also { node = it }
+        override fun update(node: NumericTextNode) = node.update(transition, tint, Locale.US, null, responsive, animateInitial)
         override fun InspectorInfo.inspectableProperties() { name = "probe" }
         override fun equals(other: Any?) = this === other
         override fun hashCode() = System.identityHashCode(this)
@@ -343,6 +350,112 @@ class NumericTextNodeTest {
         }
     }
 
+    @Test fun responsiveInputRetargetsOnTheNextDrawAcrossColumnAndSeparatorChanges() {
+        val value = mutableStateOf("$0")
+        val probe = Probe(NumericTextTransition(), responsive = true)
+        rule.mainClock.autoAdvance = false
+        rule.setContent {
+            MaterialText(value.value, Modifier.width(300.dp).then(probe).testTag("value"),
+                onTextLayout = probe.transition::onTextLayout, fontSize = 36.sp,
+                fontFamily = FontFamily.Monospace, textAlign = TextAlign.End)
+        }
+        frame()
+        rule.waitUntil(timeoutMillis = 5000) { rule.runOnUiThread { probe.node.hasDrawnLayout } }
+
+        val inputs = listOf("$1", "$12", "$123", "$1,234", "$1,234.", "$1,234.5", "$1,234.", "$1,234", "$123")
+        for (next in inputs) {
+            rule.runOnIdle { value.value = next }
+            frame()
+            rule.runOnIdle {
+                assertEquals(next, probe.node.targetText)
+                assertTrue(probe.node.isAnimating)
+                assertTrue(probe.node.rasterCount <= RenderBudget.MAX_RASTERS)
+            }
+        }
+        rule.mainClock.advanceTimeBy(600)
+        rule.waitForIdle()
+        rule.runOnIdle {
+            assertFalse(probe.node.isAnimating)
+            assertEquals(0, probe.node.rasterCount)
+        }
+        rule.onNodeWithTag("value").assertTextEquals(inputs.last())
+    }
+
+    @Test fun optedInEntranceRollsTheFirstValueOnce() {
+        val probe = Probe(NumericTextTransition(), responsive = true, animateInitial = true)
+        rule.mainClock.autoAdvance = false
+        rule.setContent {
+            MaterialText("0.00", Modifier.then(probe).testTag("entrance"),
+                fontSize = 36.sp, onTextLayout = probe.transition::onTextLayout)
+        }
+        frame()
+        rule.waitUntil(timeoutMillis = 5000) { rule.runOnUiThread { probe.node.hasDrawnLayout } }
+        rule.runOnIdle {
+            assertTrue(probe.node.isAnimating)
+            assertEquals("0.00", probe.node.targetText)
+        }
+        rule.onNodeWithTag("entrance").assertTextEquals("0.00")
+        rule.mainClock.advanceTimeBy(48)
+        rule.waitForIdle()
+        rule.runOnIdle { assertTrue(probe.node.isWaitingForEntrance) }
+        rule.mainClock.advanceTimeBy(128)
+        rule.waitForIdle()
+        rule.runOnIdle {
+            assertFalse(probe.node.isWaitingForEntrance)
+            assertTrue(probe.node.isAnimating)
+        }
+        rule.mainClock.advanceTimeBy(1500)
+        rule.waitForIdle()
+        rule.runOnIdle {
+            assertFalse(probe.node.isAnimating)
+            assertEquals(0, probe.node.rasterCount)
+            probe.node.invalidateDraw()
+        }
+        frame()
+        rule.runOnIdle { assertFalse(probe.node.isAnimating) }
+    }
+
+    @Test fun responsiveInputRetargetsDuringTheEntranceDelay() {
+        val value = mutableStateOf("0.00")
+        val probe = Probe(NumericTextTransition(), responsive = true, animateInitial = true)
+        rule.mainClock.autoAdvance = false
+        rule.setContent {
+            MaterialText(value.value, Modifier.width(220.dp).then(probe),
+                fontSize = 36.sp, onTextLayout = probe.transition::onTextLayout)
+        }
+        frame()
+        rule.waitUntil(timeoutMillis = 5000) { rule.runOnUiThread { probe.node.hasDrawnLayout } }
+        rule.runOnIdle { value.value = "2.00" }
+        frame()
+        rule.runOnIdle {
+            assertTrue(probe.node.isAnimating)
+            assertFalse(probe.node.isWaitingForEntrance)
+            assertEquals("2.00", probe.node.targetText)
+        }
+    }
+
+    @Test fun responsiveCurrencyChangeKeepsRollingAcrossLocales() {
+        val value = mutableStateOf("$12.34")
+        val probe = Probe(NumericTextTransition(), responsive = true)
+        rule.mainClock.autoAdvance = false
+        rule.setContent {
+            MaterialText(value.value, Modifier.width(300.dp).then(probe).testTag("currency"),
+                fontSize = 36.sp, onTextLayout = probe.transition::onTextLayout)
+        }
+        frame()
+        rule.waitUntil(timeoutMillis = 5000) { rule.runOnUiThread { probe.node.hasDrawnLayout } }
+        rule.runOnIdle {
+            probe.node.update(probe.transition, Color.Black, Locale.ITALY, null, nextResponsive = true)
+            value.value = "12,34\u00a0€"
+        }
+        frame()
+        rule.runOnIdle {
+            assertTrue(probe.node.isAnimating)
+            assertEquals(value.value, probe.node.targetText)
+        }
+        rule.onNodeWithTag("currency").assertTextEquals(value.value)
+    }
+
     @Test fun typographyAndFontScaleChangesResetEvenWithDeferredInput() {
         val value = mutableStateOf("999")
         val large = mutableStateOf(false)
@@ -515,5 +628,36 @@ class NumericTextNodeTest {
         rule.mainClock.advanceTimeBy(3000)
         rule.waitForIdle()
         verifyUpdate("1,000.90", unchangedIndex = 5)
+    }
+
+    @Test fun aKernedDigitsOverhangRollsWithTheDigitInsteadOfTheSeparator() {
+        val value = mutableStateOf("0,00\u00a0€")
+        val probe = Probe(NumericTextTransition(), responsive = true)
+        rule.mainClock.autoAdvance = false
+        rule.setContent {
+            val assets = LocalContext.current.assets
+            val font = remember(assets) { FontFamily(Font("kerned-wallet-digits.ttf", assets)) }
+            Box(Modifier.width(320.dp).height(150.dp).background(Color.White).testTag("kerned")) {
+                MaterialText(value.value, Modifier.width(320.dp).then(probe), color = Color.Black,
+                    fontSize = 96.sp, fontFamily = font, maxLines = 1,
+                    onTextLayout = probe.transition::onTextLayout)
+            }
+        }
+        frame()
+        val root = rule.onNodeWithTag("kerned")
+        val before = root.captureToImage().toPixelMap()
+        val (x, y) = rule.runOnIdle {
+            val text = probe.transition.latest!!
+            val size = with(text.layoutInput.density) { text.layoutInput.style.fontSize.toPx() }
+            val dotX = text.getLineLeft(0) + size * .45f
+            assertTrue("The dot must extend into the next advance cell", dotX > text.getBoundingBox(0).right)
+            dotX.toInt() to (text.firstBaseline - size * .45f).toInt()
+        }
+        assertTrue("Expected solid ink from zero's right edge", before[x, y].red < .2f)
+        rule.runOnIdle { value.value = "2,00\u00a0€" }
+        repeat(5) { frame() }
+        rule.runOnIdle { assertTrue(probe.node.isAnimating) }
+        val rolling = root.captureToImage().toPixelMap()
+        assertTrue("The old dot should move with the outgoing digit at $x,$y, got ${rolling[x, y].red}", rolling[x, y].red > .6f)
     }
 }
