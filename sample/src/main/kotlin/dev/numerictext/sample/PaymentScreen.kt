@@ -2,9 +2,22 @@
 
 package dev.numerictext.sample
 
+import android.app.Activity
 import android.os.SystemClock
+import androidx.core.view.WindowCompat
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.EaseOutCubic
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.*
@@ -12,13 +25,18 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.BlurEffect
+import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
@@ -37,6 +55,8 @@ import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.imageResource
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
@@ -50,7 +70,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
+import kotlin.math.PI
 import kotlin.math.roundToInt
+import kotlin.math.sin
 import java.math.BigDecimal
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
@@ -59,6 +81,12 @@ import com.numerictext.compose.animateNumericText
 
 private val WalletContinueMaterial: WalletLeatherMaterial? = null
 private val WalletContinueGradient = Brush.horizontalGradient(listOf(Color(0xFF34452A), Color(0xFF81AB68)))
+private val WalletConfirmedGradient = Brush.horizontalGradient(listOf(Color(0xFF34452A), Color(0xFF4B662C)))
+private val WalletPaymentHold = WalletHoldSpec()
+private const val WalletHoldLabel = "Hold to send"
+private const val WalletLabelSwapLevel = .1f
+// About how long the hold takes to carry the light to WalletLabelSwapLevel, so the return matches the way in.
+private const val WalletLabelSwapMs = 330f
 
 private val WalletBackground = Color(0xFFF5F6ED)
 internal val WalletBlack = Color(0xFF1D1B20)
@@ -67,6 +95,7 @@ internal val WalletInk = Color(0xFF262E1B)
 internal val WalletGreen = Color(0xFF34452A)
 internal val WalletAccent = Color(0xFFC8F500)
 internal val WalletSoftAccent = Color(0xFFCCEDA4)
+internal val WalletOlive = Color(0xFF81AB68)
 internal val WalletAccentInk = Color(0xFF4B662C)
 
 private val walletColors = lightColorScheme(
@@ -101,7 +130,20 @@ internal fun PaymentScreen(onBack: () -> Unit) {
     var wallet by rememberSaveable { mutableStateOf(PaymentWallet.EUR) }
     var draft by rememberSaveable { mutableStateOf("0") }
     var balanceOpen by rememberSaveable { mutableStateOf(false) }
-    var receiptOpen by rememberSaveable { mutableStateOf(false) }
+    var reviewOpen by rememberSaveable { mutableStateOf(false) }
+    var confirmedAmount by rememberSaveable { mutableStateOf<String?>(null) }
+    val hold = rememberWalletHold(WalletPaymentHold)
+    // Keep the status bar icons legible while the light darkens the top of the screen.
+    val view = LocalView.current
+    val darkTop by remember(hold) {
+        derivedStateOf {
+            hold.waveLevel > .22f || (confirmedAmount != null && (!hold.shaderAvailable || hold.motionScale == 0f))
+        }
+    }
+    SideEffect {
+        val window = (view.context as Activity).window
+        WindowCompat.getInsetsController(window, view).isAppearanceLightStatusBars = !darkTop
+    }
     val context = LocalContext.current.applicationContext
     var rateRequest by remember { mutableIntStateOf(0) }
     var ratesLoading by remember { mutableStateOf(true) }
@@ -117,6 +159,13 @@ internal fun PaymentScreen(onBack: () -> Unit) {
     val available = if (wallet == PaymentWallet.EUR) WalletStartingBalance else rates?.available(wallet)
     val remaining = available?.subtract(value)
     val canContinue = value.signum() > 0 && remaining != null && remaining.signum() >= 0
+    val commitPayment = {
+        if (canContinue && confirmedAmount == null) {
+            confirmedAmount = amount
+            true
+        } else false
+    }
+    val reviewPayment = { if (canContinue && confirmedAmount == null) reviewOpen = true }
     val rateStatus = if (ratesLoading) "Loading exchange rate…" else "Exchange rate unavailable"
     val showBalance: () -> Unit = { balanceOpen = true }
     val changeWallet: (PaymentWallet) -> Unit = {
@@ -132,8 +181,8 @@ internal fun PaymentScreen(onBack: () -> Unit) {
     val currencyMenu = remember { WalletCurrencyMenuState() }
     var walletBounds by remember { mutableStateOf<LayoutCoordinates?>(null) }
 
-    MaterialExpressiveTheme(colorScheme = walletColors) {
-        Surface(Modifier.fillMaxSize()) {
+    MaterialExpressiveTheme(colorScheme = walletColors) { Box {
+        Surface(Modifier.fillMaxSize().walletElasticSurface(hold, confirmedAmount != null)) {
             BoxWithConstraints(
                 Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)
                     .onGloballyPositioned { walletBounds = it },
@@ -147,8 +196,6 @@ internal fun PaymentScreen(onBack: () -> Unit) {
                         WalletRecipient(wallet, currencyMenu, scale,
                             Modifier.offset(y = (309 * scale).dp).width((272 * scale).dp))
                         WalletKeypad(scale, typeKey, Modifier.offset(x = (288 * scale).dp, y = (4 * scale).dp))
-                        WalletContinue(canContinue, { receiptOpen = true }, scale,
-                            Modifier.offset(x = (305 * scale).dp, y = (404 * scale).dp))
                     }
                 } else {
                     val scale = minOf(maxWidth.value / 412f, maxHeight.value / 840f)
@@ -159,9 +206,6 @@ internal fun PaymentScreen(onBack: () -> Unit) {
                         WalletRecipient(wallet, currencyMenu, scale,
                             Modifier.offset(y = (282 * scale).dp).fillMaxWidth())
                         WalletKeypad(scale, typeKey, Modifier.offset(y = (360 * scale).dp), rowPitch = 103.5f)
-                        WalletContinue(canContinue, { receiptOpen = true }, scale,
-                            Modifier.align(Alignment.TopEnd).padding(end = (12 * scale).dp)
-                                .offset(y = (784 * scale).dp))
                     }
                 }
                 WalletCurrencyOverlay(currencyMenu, walletBounds, wallet, changeWallet, Modifier.matchParentSize())
@@ -175,12 +219,114 @@ internal fun PaymentScreen(onBack: () -> Unit) {
             } ?: rateStatus
             WalletDialog(wallet.label, message, "Close") { balanceOpen = false }
         }
-        if (receiptOpen) {
-            WalletDialog("Demo payment complete", amount, "Done") {
-                receiptOpen = false
+        if (reviewOpen) {
+            AlertDialog(
+                onDismissRequest = { reviewOpen = false },
+                title = { Text("Confirm payment", fontFamily = walletTextFont) },
+                text = { Text(amount, fontFamily = walletTextFont) },
+                confirmButton = {
+                    TextButton(onClick = { reviewOpen = false; commitPayment() }, enabled = canContinue) {
+                        Text("Confirm", fontFamily = walletTextFont)
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { reviewOpen = false }) { Text("Cancel", fontFamily = walletTextFont) }
+                },
+            )
+        }
+        val receipt = confirmedAmount
+        var shownReceipt by remember { mutableStateOf("") }
+        if (receipt != null) shownReceipt = receipt
+        // The pay button lives above the light's layer, so it stays crisp while the screen dissolves
+        // and melts into the light on its own. It mirrors the placement of the layout below.
+        BoxWithConstraints(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
+            val pay = Modifier.walletMeltIntoLight(hold)
+            if (maxWidth > maxHeight) {
+                val scale = minOf(maxWidth.value / 700f, maxHeight.value / 470f, 1f)
+                Box(Modifier.align(Alignment.Center).size((700 * scale).dp, (470 * scale).dp)) {
+                    WalletContinue(canContinue, confirmedAmount != null, reviewPayment, commitPayment, hold, scale,
+                        Modifier.offset(x = (305 * scale).dp, y = (404 * scale).dp).then(pay))
+                }
+            } else {
+                val scale = minOf(maxWidth.value / 412f, maxHeight.value / 840f)
+                Box(Modifier.align(Alignment.Center).size((412 * scale).dp, (840 * scale).dp)) {
+                    WalletContinue(canContinue, confirmedAmount != null, reviewPayment, commitPayment, hold, scale,
+                        Modifier.align(Alignment.TopEnd).padding(end = (12 * scale).dp)
+                            .offset(y = (784 * scale).dp).then(pay))
+                }
+            }
+        }
+        AnimatedVisibility(
+            receipt != null,
+            // Lands as the returning wave passes over the top of the screen.
+            enter = fadeIn(tween(450, delayMillis = 400)) +
+                slideInVertically(tween(700, delayMillis = 400, easing = EaseOutCubic)) { -it / 8 },
+            exit = fadeOut(tween(250)),
+        ) {
+            WalletConfirmation(shownReceipt, opaque = !hold.shaderAvailable || hold.motionScale == 0f) {
+                confirmedAmount = null
                 draft = "0"
             }
         }
+    } }
+}
+
+/** Fades the pay button into the rising light's pale green, without moving or resizing it. */
+private fun Modifier.walletMeltIntoLight(hold: WalletHoldState): Modifier =
+    graphicsLayer {
+        val t = if (hold.shaderAvailable) ((hold.waveLevel - .3f) / .6f).coerceIn(0f, 1f) else 0f
+        alpha = 1f - t * t * (3f - 2f * t)
+        compositingStrategy = CompositingStrategy.Offscreen
+    }.drawWithContent {
+        drawContent()
+        val t = ((hold.waveLevel - .3f) / .6f).coerceIn(0f, 1f)
+        if (hold.shaderAvailable && t > 0f) drawRect(WalletSoftAccent, alpha = .85f * t * t * (3f - 2f * t), blendMode = BlendMode.SrcAtop)
+    }
+
+/**
+ * Rolls a word letter by letter, like the digits of the numeric text, driven by an external progress.
+ * Our library only rolls strings that contain digits, so the button label gets its own letter roll.
+ */
+@Composable
+private fun WalletRollingWord(word: String, style: TextStyle, rollsIn: Boolean, shift: Float, progress: () -> Float) {
+    Row {
+        word.forEachIndexed { index, letter ->
+            Text(letter.toString(), Modifier.graphicsLayer {
+                // Each letter starts a little after the previous one, so the word rolls as a wave.
+                val stagger = .07f
+                val t = (progress() * (1f + stagger * (word.length - 1)) - stagger * index).coerceIn(0f, 1f)
+                    .let { it * it * (3f - 2f * it) }
+                val shown = if (rollsIn) t else 1f - t
+                alpha = shown
+                translationY = if (rollsIn) shift * (1f - t) else -shift * t
+                // Vertical motion blur peaking mid-roll, as the library's digits blur while they travel.
+                val blur = sin(PI.toFloat() * t) * shift * .35f
+                renderEffect = if (blur > .5f) BlurEffect(0f, blur, TileMode.Decal) else null
+            }, style = style)
+        }
+    }
+}
+
+@Composable
+private fun WalletConfirmation(amount: String, opaque: Boolean, onDone: () -> Unit) {
+    // The wave behind is the page background; without the shader a plain night fill stands in.
+    Box(
+        Modifier.fillMaxSize()
+            .then(if (opaque) Modifier.background(WalletInk) else Modifier)
+            .clickable(interactionSource = null, indication = null) {}
+            .windowInsetsPadding(WindowInsets.safeDrawing)
+            .padding(horizontal = 24.dp, vertical = 32.dp),
+    ) {
+        Column(Modifier.align(Alignment.TopCenter).padding(top = 48.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Text("Payment sent", fontFamily = walletTextFont, fontSize = 18.sp, color = WalletSurface.copy(alpha = .72f))
+            Spacer(Modifier.height(12.dp))
+            Text(amount, fontFamily = walletAmountFont, fontSize = 56.sp, color = WalletSurface, textAlign = TextAlign.Center)
+        }
+        Button(
+            onClick = onDone,
+            modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(56.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = WalletSurface, contentColor = WalletGreen),
+        ) { Text("Done", fontFamily = walletTextFont, fontSize = 18.sp, fontWeight = FontWeight.SemiBold) }
     }
 }
 
@@ -194,7 +340,7 @@ private fun WalletHeader(scale: Float, onBack: () -> Unit, onBalance: () -> Unit
         }
         Image(
             painterResource(R.drawable.wallet_dolly_logo), "Dolly",
-            Modifier.align(Alignment.Center).size((72 * scale).dp, (48 * scale).dp),
+            Modifier.align(Alignment.Center).size((55 * scale).dp, (29 * scale).dp),
         )
         IconButton(
             onClick = onBalance,
@@ -242,7 +388,7 @@ private fun WalletAmount(
                 Modifier.requiredSize(lineWidth, lineHeight).graphicsLayer {
                     scaleX = textScale
                     scaleY = textScale
-                }.animateNumericText(wallet.locale, responsive = true, animateInitial = true),
+                }.animateNumericText(wallet.locale, responsive = true),
                 style = style, color = WalletBlack, maxLines = 1, softWrap = false,
             )
         }
@@ -302,7 +448,10 @@ private fun WalletKeypad(scale: Float, onKey: (Char) -> Unit, modifier: Modifier
 }
 
 @Composable
-private fun WalletContinue(enabled: Boolean, onClick: () -> Unit, scale: Float, modifier: Modifier) {
+private fun WalletContinue(
+    enabled: Boolean, confirmed: Boolean, onReview: () -> Unit, onCommit: () -> Boolean,
+    hold: WalletHoldState, scale: Float, modifier: Modifier,
+) {
     val leatherPress = WalletContinueMaterial?.let { rememberWalletPress() }
     val surface = if (WalletContinueMaterial != null && leatherPress != null) {
         val grain = ImageBitmap.imageResource(R.drawable.wallet_olive_grain)
@@ -313,24 +462,40 @@ private fun WalletContinue(enabled: Boolean, onClick: () -> Unit, scale: Float, 
             scaleY = 1f - .05f * compression
         }.walletLeatherSurface(grain, pocket, leatherPress, scale, WalletContinueMaterial)
     } else {
-        // The Material 3 button clips this brush to its animated shape.
-        Modifier.background(WalletContinueGradient)
+        Modifier.walletHoldGradient(hold, WalletContinueGradient, WalletConfirmedGradient, confirmed)
     }
     Button(
-        onClick = onClick,
-        modifier = modifier.size((380 * scale).dp, (56 * scale).dp),
+        onClick = onReview,
+        modifier = modifier.size((380 * scale).dp, (56 * scale).dp)
+            .walletHoldGesture(hold, enabled, onCommit)
+            .semantics { if (enabled) stateDescription = "Hold to send, or activate to review payment" },
         enabled = enabled,
         shapes = ButtonDefaults.shapes(),
         colors = ButtonDefaults.buttonColors(containerColor = Color.Transparent, disabledContainerColor = Color.Transparent),
         contentPadding = PaddingValues(0.dp),
         interactionSource = leatherPress?.source,
     ) {
-        Box(
-            Modifier.fillMaxSize().then(surface),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text("Continue", fontSize = (20 * scale).sp, fontFamily = walletTextFont,
-                fontWeight = FontWeight.SemiBold, color = WalletSurface)
+        // With nothing to pay the button rests as a quiet tonal pill, then warms into the green gradient.
+        val active by animateFloatAsState(if (enabled || confirmed) 1f else 0f, tween(320), label = "Pay button")
+        Box(Modifier.fillMaxSize().background(WalletSurface), contentAlignment = Alignment.Center) {
+            Box(Modifier.matchParentSize().graphicsLayer { alpha = active }.then(surface))
+            // "Continue" turns into "Hold to send" on the same progress as the light, so the words move with it.
+            val color = lerp(WalletInk.copy(alpha = .4f), WalletSurface, active)
+            val shift = with(LocalDensity.current) { (14 * scale).dp.toPx() }
+            // Letting go answers at once, then plays the same letter cascade backwards at the pace it came in.
+            val pressing = hold.attempt != null || hold.release?.completed == true || confirmed
+            val labelProgress = remember { Animatable(0f) }
+            LaunchedEffect(pressing) {
+                if (pressing) {
+                    snapshotFlow { (hold.waveLevel / WalletLabelSwapLevel).coerceIn(0f, 1f) }.collect { labelProgress.snapTo(it) }
+                } else {
+                    labelProgress.animateTo(0f, tween((WalletLabelSwapMs * labelProgress.value).toInt(), easing = LinearEasing))
+                }
+            }
+            fun swap() = labelProgress.value.let { it * it * (3f - 2f * it) }
+            val style = TextStyle(fontSize = (20 * scale).sp, fontFamily = walletTextFont, fontWeight = FontWeight.SemiBold, color = color)
+            WalletRollingWord("Continue", style, rollsIn = false, shift) { swap() }
+            WalletRollingWord(WalletHoldLabel, style, rollsIn = true, shift) { swap() }
         }
     }
 }

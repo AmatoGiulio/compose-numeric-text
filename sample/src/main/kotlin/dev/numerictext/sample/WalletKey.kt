@@ -22,6 +22,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.MotionDurationScale
@@ -147,6 +148,8 @@ internal fun WalletKey(symbol: Char, scale: Float, index: Int, onClick: () -> Un
     LaunchedEffect(entrance) {
         val durationScale = coroutineContext[MotionDurationScale]?.scaleFactor ?: 1f
         if (durationScale > 0f) {
+            // Count the stagger from the first drawn frame, so a slow first composition cannot swallow it.
+            withFrameNanos { }
             delay((index * 36L * durationScale).toLong())
             entrance.animateTo(1f, entranceSpring)
         } else entrance.snapTo(1f)
