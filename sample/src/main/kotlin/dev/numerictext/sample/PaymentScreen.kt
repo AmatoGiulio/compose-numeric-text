@@ -25,18 +25,15 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
@@ -196,6 +193,8 @@ internal fun PaymentScreen(onBack: () -> Unit) {
                         WalletRecipient(wallet, currencyMenu, scale,
                             Modifier.offset(y = (309 * scale).dp).width((272 * scale).dp))
                         WalletKeypad(scale, typeKey, Modifier.offset(x = (288 * scale).dp, y = (4 * scale).dp))
+                        WalletContinue(canContinue, confirmedAmount != null, reviewPayment, commitPayment, hold, scale,
+                            Modifier.offset(x = (305 * scale).dp, y = (404 * scale).dp))
                     }
                 } else {
                     val scale = minOf(maxWidth.value / 412f, maxHeight.value / 840f)
@@ -206,6 +205,9 @@ internal fun PaymentScreen(onBack: () -> Unit) {
                         WalletRecipient(wallet, currencyMenu, scale,
                             Modifier.offset(y = (282 * scale).dp).fillMaxWidth())
                         WalletKeypad(scale, typeKey, Modifier.offset(y = (360 * scale).dp), rowPitch = 103.5f)
+                        WalletContinue(canContinue, confirmedAmount != null, reviewPayment, commitPayment, hold, scale,
+                            Modifier.align(Alignment.TopEnd).padding(end = (12 * scale).dp)
+                                .offset(y = (784 * scale).dp))
                     }
                 }
                 WalletCurrencyOverlay(currencyMenu, walletBounds, wallet, changeWallet, Modifier.matchParentSize())
@@ -237,25 +239,7 @@ internal fun PaymentScreen(onBack: () -> Unit) {
         val receipt = confirmedAmount
         var shownReceipt by remember { mutableStateOf("") }
         if (receipt != null) shownReceipt = receipt
-        // The pay button lives above the light's layer, so it stays crisp while the screen dissolves
-        // and melts into the light on its own. It mirrors the placement of the layout below.
-        BoxWithConstraints(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
-            val pay = Modifier.walletMeltIntoLight(hold)
-            if (maxWidth > maxHeight) {
-                val scale = minOf(maxWidth.value / 700f, maxHeight.value / 470f, 1f)
-                Box(Modifier.align(Alignment.Center).size((700 * scale).dp, (470 * scale).dp)) {
-                    WalletContinue(canContinue, confirmedAmount != null, reviewPayment, commitPayment, hold, scale,
-                        Modifier.offset(x = (305 * scale).dp, y = (404 * scale).dp).then(pay))
-                }
-            } else {
-                val scale = minOf(maxWidth.value / 412f, maxHeight.value / 840f)
-                Box(Modifier.align(Alignment.Center).size((412 * scale).dp, (840 * scale).dp)) {
-                    WalletContinue(canContinue, confirmedAmount != null, reviewPayment, commitPayment, hold, scale,
-                        Modifier.align(Alignment.TopEnd).padding(end = (12 * scale).dp)
-                            .offset(y = (784 * scale).dp).then(pay))
-                }
-            }
-        }
+        WalletHoldPrompt(hold, Modifier.align(Alignment.Center))
         AnimatedVisibility(
             receipt != null,
             // Lands as the returning wave passes over the top of the screen.
@@ -271,22 +255,6 @@ internal fun PaymentScreen(onBack: () -> Unit) {
     } }
 }
 
-/** Fades the pay button into the rising light's pale green, without moving or resizing it. */
-private fun Modifier.walletMeltIntoLight(hold: WalletHoldState): Modifier =
-    graphicsLayer {
-        val t = if (hold.shaderAvailable) ((hold.waveLevel - .3f) / .6f).coerceIn(0f, 1f) else 0f
-        alpha = 1f - t * t * (3f - 2f * t)
-        compositingStrategy = CompositingStrategy.Offscreen
-    }.drawWithContent {
-        drawContent()
-        val t = ((hold.waveLevel - .3f) / .6f).coerceIn(0f, 1f)
-        if (hold.shaderAvailable && t > 0f) drawRect(WalletSoftAccent, alpha = .85f * t * t * (3f - 2f * t), blendMode = BlendMode.SrcAtop)
-    }
-
-/**
- * Rolls a word letter by letter, like the digits of the numeric text, driven by an external progress.
- * Our library only rolls strings that contain digits, so the button label gets its own letter roll.
- */
 @Composable
 private fun WalletRollingWord(word: String, style: TextStyle, rollsIn: Boolean, shift: Float, progress: () -> Float) {
     Row {
@@ -305,6 +273,33 @@ private fun WalletRollingWord(word: String, style: TextStyle, rollsIn: Boolean, 
             }, style = style)
         }
     }
+}
+
+/**
+ * A crisp prompt above the dissolving Wallet that asks the finger to stay. It rises in with the light,
+ * leaves at once when the finger lifts, and dissolves into the flash.
+ */
+@Composable
+private fun WalletHoldPrompt(hold: WalletHoldState, modifier: Modifier) {
+    if (!hold.shaderAvailable) return
+    val holding = hold.attempt != null || hold.release?.completed == true
+    val gate by animateFloatAsState(if (holding) 1f else 0f, tween(if (holding) 0 else 120), label = "Hold prompt")
+    val level = hold.waveLevel
+    if (gate <= 0f || level <= 0f) return
+    fun ease(t: Float) = t.coerceIn(0f, 1f).let { it * it * (3f - 2f * it) }
+    val appear = ease((level - .08f) / .2f)
+    val flash = 1f - ease((level - .85f) / .2f)
+    val rise = with(LocalDensity.current) { 12.dp.toPx() }
+    Text(
+        "Keep holding",
+        modifier.graphicsLayer {
+            alpha = gate * appear * flash
+            translationY = rise * (1f - appear)
+        },
+        // Light on the darkened Wallet, deepening to green as the light reaches the centre.
+        color = lerp(WalletSurface, WalletGreen, ease((level - .45f) / .25f)),
+        fontFamily = walletTextFont, fontWeight = FontWeight.Medium, fontSize = 22.sp,
+    )
 }
 
 @Composable

@@ -164,7 +164,12 @@ private const val WalletWaveAgsl = """
             float front = mix(-.3 * h, 1.3 * h, smoothstep(.3, 1.0, exit)) + .07 * h * (1.0 - x * x);
             float d = p.y - front; // negative behind the wave
             float behind = 1.0 - smoothstep(-.32 * h, .04 * h, d);
-            rgb = mix(look(p, .3), look(p, 1.0), half(behind));
+            // A lens rides just behind the descending front, like the one on the rise: faint at the top,
+            // stronger as the wave travels down, strongest at the centre of the curve.
+            float travel = smoothstep(.3, 1.0, exit);
+            float lens = exp(-pow((d + .05 * h) / (.07 * h), 2.0)) * exp(-x * x * 2.5) * mix(3.0, 30.0, travel * travel) * dp;
+            float2 bent = p - float2(0.0, lens);
+            rgb = mix(look(bent, .3), look(bent, 1.0), half(behind));
             float crest = exp(-pow(d / (.05 * h), 2.0)) * (1.0 - smoothstep(.85, 1.0, exit));
             rgb = mix(rgb, light.rgb, half(crest * .45));
         }
