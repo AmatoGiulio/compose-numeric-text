@@ -138,7 +138,7 @@ private const val WalletWaveAgsl = """
         half4 scene = content.eval(clamp(sample, float2(.5), resolution - .5));
 
         // The interface sinks into the dark as the light gathers. WalletNightfall marks its mid-tone.
-        float dim = mix(smoothstep(.02, .65, level) * .88, 1.0, smoothstep(.15, .6, exit));
+        float dim = mix(smoothstep(.02, .65, level) * .88, 1.0, smoothstep(0.0, .3, exit));
         half3 rgb = mix(scene.rgb, deep.rgb, half(dim));
 
         // Pale core, soft accent, olive, then the theme's darker greens towards the edge.
@@ -149,7 +149,9 @@ private const val WalletWaveAgsl = """
         col = mix(col, tint, half(abs(side) * smoothstep(.3, .95, r) * (side < 0.0 ? .55 : .3)));
         float g = 1.0 - smoothstep(0.0, 1.05, r);
         g = g * g * (3.0 - 2.0 * g);
-        rgb = mix(rgb, col, half(clamp(g * amp * 1.15, 0.0, 1.0)));
+        // The flash keeps its bright core but peaks lower towards the top, so the amount stays readable on it.
+        float peak = smoothstep(0.0, .3, exit) * (1.0 - settle) * .5 * smoothstep(.45, .75, height);
+        rgb = mix(rgb, col, half(clamp(g * amp * 1.15, 0.0, 1.0) * (1.0 - peak)));
         return rgb;
     }
 
@@ -174,7 +176,7 @@ private const val WalletWaveAgsl = """
             float2 bent = p - float2(0.0, lens);
             rgb = mix(look(bent, .3), look(bent, 1.0), half(behind));
             float crest = exp(-pow(d / (.05 * h), 2.0)) * (1.0 - smoothstep(.85, 1.0, exit));
-            rgb = mix(rgb, light.rgb, half(crest * .45));
+            rgb = mix(rgb, light.rgb, half(crest * mix(.15, .45, smoothstep(.25, .55, p.y / h))));
         }
         // Dither so the long, soft gradients never band into rings.
         float noise = fract(52.9829189 * fract(dot(p, float2(.06711056, .00583715))));
