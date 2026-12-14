@@ -502,7 +502,8 @@ private fun WalletAction(
                 if (enabled && !confirmed) stateDescription = "Hold to send, or activate to review payment"
             },
         enabled = enabled || confirmed,
-        shapes = ButtonDefaults.shapes(),
+        // The pill never changes shape, so a press on Done cannot break it from the button it was.
+        shape = CircleShape,
         colors = ButtonDefaults.buttonColors(containerColor = Color.Transparent, disabledContainerColor = Color.Transparent),
         contentPadding = PaddingValues(0.dp),
         interactionSource = leatherPress?.source,
