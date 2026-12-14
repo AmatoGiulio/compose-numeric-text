@@ -207,8 +207,7 @@ internal fun PaymentScreen(onBack: () -> Unit) {
         // The pay button sits above the light's layer, so it stays crisp under the finger for the whole hold.
         WalletFrame(Modifier.graphicsLayer { alpha = 1f - ((hold.waveLevel - 1f) / WalletFlashLevels).coerceIn(0f, 1f) }) { scale, landscape ->
             WalletContinue(canContinue, confirmedAmount != null, reviewPayment, commitPayment, hold, scale,
-                if (landscape) Modifier.offset(x = (304 * scale).dp, y = (404 * scale).dp)
-                else Modifier.align(Alignment.TopEnd).padding(end = (WalletContentMargin * scale).dp).offset(y = (764 * scale).dp))
+                Modifier.walletActionPlace(scale, landscape))
         }
         if (balanceOpen) {
             val message = available?.let { balance ->
@@ -239,7 +238,7 @@ internal fun PaymentScreen(onBack: () -> Unit) {
         val receiptSlide = tween<IntOffset>(700, delayMillis = 400, easing = EaseOutCubic)
         AnimatedVisibility(
             receipt,
-            enter = receiptFade + slideInVertically(receiptSlide) { -it / 8 },
+            enter = receiptFade,
             exit = fadeOut(tween(250)),
         ) {
             WalletConfirmation(opaque = !hold.darkens) {
@@ -285,6 +284,12 @@ private fun WalletFrame(modifier: Modifier = Modifier, content: @Composable BoxS
     }
 }
 
+/** The one spot for the screen's main action, so Continue and Done share the same bounds. */
+private fun Modifier.walletActionPlace(scale: Float, landscape: Boolean): Modifier {
+    val (x, y) = if (landscape) 304f to 404f else WalletContentMargin to 764f
+    return offset((x * scale).dp, (y * scale).dp).size((380 * scale).dp, (56 * scale).dp)
+}
+
 /** Rolls a word letter by letter, as the library rolls digits; the library itself only animates text with digits. */
 @Composable
 private fun WalletRollingWord(word: String, style: TextStyle, rollsIn: Boolean, shift: Float, progress: () -> Float) {
@@ -312,15 +317,15 @@ private fun WalletConfirmation(opaque: Boolean, onDone: () -> Unit) {
     Box(
         Modifier.fillMaxSize()
             .then(if (opaque) Modifier.background(WalletInk) else Modifier)
-            .clickable(interactionSource = null, indication = null) {}
-            .windowInsetsPadding(WindowInsets.safeDrawing)
-            .padding(horizontal = 24.dp, vertical = 32.dp),
+            .clickable(interactionSource = null, indication = null) {},
     ) {
-        Button(
-            onClick = onDone,
-            modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(56.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = WalletSurface, contentColor = WalletGreen),
-        ) { Text("Done", fontFamily = walletTextFont, fontSize = 18.sp, fontWeight = FontWeight.SemiBold) }
+        WalletFrame { scale, landscape ->
+            Button(
+                onClick = onDone,
+                modifier = Modifier.walletActionPlace(scale, landscape),
+                colors = ButtonDefaults.buttonColors(containerColor = WalletSurface, contentColor = WalletGreen),
+            ) { Text("Done", fontFamily = walletTextFont, fontSize = (20 * scale).sp, fontWeight = FontWeight.SemiBold) }
+        }
     }
 }
 
@@ -461,8 +466,7 @@ private fun WalletContinue(
     }
     Button(
         onClick = onReview,
-        modifier = modifier.size((380 * scale).dp, (56 * scale).dp)
-            .walletHoldGesture(hold, enabled, onCommit)
+        modifier = modifier.walletHoldGesture(hold, enabled, onCommit)
             .semantics { if (enabled) stateDescription = "Hold to send, or activate to review payment" },
         enabled = enabled,
         shapes = ButtonDefaults.shapes(),
