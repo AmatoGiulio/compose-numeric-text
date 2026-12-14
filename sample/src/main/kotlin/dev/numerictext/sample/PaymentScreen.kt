@@ -11,6 +11,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.EaseOutCubic
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -52,6 +53,8 @@ import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.imageResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.PlatformTextStyle
@@ -86,8 +89,10 @@ private val WalletConfirmedGradient = Brush.horizontalGradient(listOf(Color(0xFF
 private val WalletPaymentHold = WalletHoldSpec()
 private const val WalletHoldLabel = "Hold to send"
 private const val WalletLabelSwapLevel = .1f
-// The pay button holds until the light fills the screen (level 1), then goes with the flash.
-private const val WalletFlashLevels = .18f
+
+/** How far the button has turned into Done: it changes while the returning wave crosses the foot of the screen. */
+private fun walletActionSettled(level: Float): Float = ((level - 1.38f) / .16f).coerceIn(0f, 1f).let { it * it * (3f - 2f * it) }
+
 // About how long the hold takes to carry the light to WalletLabelSwapLevel, so the return matches the way in.
 private const val WalletLabelSwapMs = 330f
 
@@ -209,11 +214,6 @@ internal fun PaymentScreen(onBack: () -> Unit) {
                 }
             }
         }
-        // The pay button sits above the light's layer, so it stays crisp under the finger for the whole hold.
-        WalletFrame(Modifier.graphicsLayer { alpha = 1f - ((hold.waveLevel - 1f) / WalletFlashLevels).coerceIn(0f, 1f) }) { scale, landscape ->
-            WalletContinue(canContinue, settledBalance != null, reviewPayment, commitPayment, hold, scale,
-                Modifier.walletActionPlace(scale, landscape))
-        }
         if (balanceOpen) {
             val message = available?.let { current ->
                 val rateDate = rates?.date?.takeIf { wallet != PaymentWallet.EUR }
@@ -246,11 +246,7 @@ internal fun PaymentScreen(onBack: () -> Unit) {
             enter = receiptFade,
             exit = fadeOut(tween(250)),
         ) {
-            WalletConfirmation(wallet, remaining, opaque = !hold.darkens) {
-                balance = settledBalance ?: balance
-                settledBalance = null
-                draft = "0"
-            }
+            WalletConfirmation(wallet, remaining, opaque = !hold.darkens)
         }
         // The money never leaves: the same amount stays put and crisp from typing to receipt,
         // and only its colour answers the light behind it. It flips as the dark reaches it instead of blending,
@@ -282,6 +278,21 @@ internal fun PaymentScreen(onBack: () -> Unit) {
                     color = WalletSurface.copy(alpha = .72f),
                 )
             }
+        }
+        // One button for the whole payment, above every layer: it stays crisp under the finger, outlives the flash
+        // and turns into Done where it stands, as the returning wave passes over it.
+        WalletFrame { scale, landscape ->
+            WalletAction(
+                enabled = canContinue, confirmed = receipt,
+                settled = { if (hold.darkens) walletActionSettled(hold.waveLevel) else night },
+                onReview = reviewPayment, onCommit = commitPayment,
+                onDone = {
+                    balance = settledBalance ?: balance
+                    settledBalance = null
+                    draft = "0"
+                },
+                hold, scale, Modifier.walletActionPlace(scale, landscape),
+            )
         }
         Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).onGloballyPositioned { walletBounds = it }) {
             WalletCurrencyOverlay(currencyMenu, walletBounds, wallet, changeWallet, Modifier.matchParentSize())
@@ -332,7 +343,7 @@ private fun WalletRollingWord(word: String, style: TextStyle, rollsIn: Boolean, 
 }
 
 @Composable
-private fun WalletConfirmation(wallet: PaymentWallet, remaining: BigDecimal?, opaque: Boolean, onDone: () -> Unit) {
+private fun WalletConfirmation(wallet: PaymentWallet, remaining: BigDecimal?, opaque: Boolean) {
     // The wave behind is the page background; without the shader a plain night fill stands in.
     Box(
         Modifier.fillMaxSize()
@@ -346,11 +357,6 @@ private fun WalletConfirmation(wallet: PaymentWallet, remaining: BigDecimal?, op
                     WalletBalanceIndicator(wallet, remaining, scale, "Remaining balance", WalletSurface)
                 }
             }
-            Button(
-                onClick = onDone,
-                modifier = Modifier.walletActionPlace(scale, landscape),
-                colors = ButtonDefaults.buttonColors(containerColor = WalletSurface, contentColor = WalletGreen),
-            ) { Text("Done", fontFamily = walletTextFont, fontSize = (20 * scale).sp, fontWeight = FontWeight.SemiBold) }
         }
     }
 }
@@ -474,10 +480,12 @@ private fun WalletKeypad(scale: Float, onKey: (Char) -> Unit, modifier: Modifier
 }
 
 @Composable
-private fun WalletContinue(
-    enabled: Boolean, confirmed: Boolean, onReview: () -> Unit, onCommit: () -> Boolean,
+private fun WalletAction(
+    enabled: Boolean, confirmed: Boolean, settled: () -> Float,
+    onReview: () -> Unit, onCommit: () -> Boolean, onDone: () -> Unit,
     hold: WalletHoldState, scale: Float, modifier: Modifier,
 ) {
+    val done by remember(settled) { derivedStateOf { settled() > .5f } }
     val leatherPress = WalletContinueMaterial?.let { rememberWalletPress() }
     val surface = if (WalletContinueMaterial != null && leatherPress != null) {
         val grain = ImageBitmap.imageResource(R.drawable.wallet_olive_grain)
@@ -491,19 +499,28 @@ private fun WalletContinue(
         Modifier.walletHoldGradient(hold, WalletContinueGradient, WalletConfirmedGradient, confirmed)
     }
     Button(
-        onClick = onReview,
-        modifier = modifier.walletHoldGesture(hold, enabled, onCommit)
-            .semantics { if (enabled) stateDescription = "Hold to send, or activate to review payment" },
-        enabled = enabled,
+        // Ignore taps while the label is still turning into Done.
+        onClick = { if (!confirmed) onReview() else if (done) onDone() },
+        modifier = modifier.walletHoldGesture(hold, enabled && !confirmed, onCommit)
+            .semantics {
+                if (enabled && !confirmed) stateDescription = "Hold to send, or activate to review payment"
+            },
+        enabled = enabled || confirmed,
         shapes = ButtonDefaults.shapes(),
         colors = ButtonDefaults.buttonColors(containerColor = Color.Transparent, disabledContainerColor = Color.Transparent),
         contentPadding = PaddingValues(0.dp),
         interactionSource = leatherPress?.source,
     ) {
         // With nothing to pay the button rests as a quiet tonal pill, then warms into the green gradient.
-        val active by animateFloatAsState(if (enabled || confirmed) 1f else 0f, tween(320), label = "Pay button")
-        Box(Modifier.fillMaxSize().background(WalletSurface), contentAlignment = Alignment.Center) {
-            Box(Modifier.matchParentSize().graphicsLayer { alpha = active }.then(surface))
+        // Done is that same pill at rest, so leaving the receipt skips the gradient.
+        val active by animateFloatAsState(if (enabled || confirmed) 1f else 0f, if (done) snap() else tween(320), label = "Pay button")
+        // The rolling letters are separate texts, so the button is read by its whole label instead.
+        val spoken = if (confirmed) "Done" else "Continue"
+        Box(
+            Modifier.fillMaxSize().background(WalletSurface).clearAndSetSemantics { contentDescription = spoken },
+            contentAlignment = Alignment.Center,
+        ) {
+            Box(Modifier.matchParentSize().graphicsLayer { alpha = active * (1f - settled()) }.then(surface))
             // "Continue" turns into "Hold to send" on the same progress as the light, so the words move with it.
             val color = lerp(WalletInk.copy(alpha = .4f), WalletSurface, active)
             val shift = with(LocalDensity.current) { (14 * scale).dp.toPx() }
@@ -513,14 +530,22 @@ private fun WalletContinue(
             LaunchedEffect(pressing) {
                 if (pressing) {
                     snapshotFlow { (hold.waveLevel / WalletLabelSwapLevel).coerceIn(0f, 1f) }.collect { labelProgress.snapTo(it) }
+                } else if (settled() > 0f) {
+                    labelProgress.snapTo(0f)
                 } else {
                     labelProgress.animateTo(0f, tween((WalletLabelSwapMs * labelProgress.value).toInt(), easing = LinearEasing))
                 }
             }
             fun swap() = labelProgress.value.let { it * it * (3f - 2f * it) }
             val style = TextStyle(fontSize = (20 * scale).sp, fontFamily = walletTextFont, fontWeight = FontWeight.SemiBold, color = color)
-            WalletRollingWord("Continue", style, rollsIn = false, shift) { swap() }
-            WalletRollingWord(WalletHoldLabel, style, rollsIn = true, shift) { swap() }
+            val settling by remember(settled) { derivedStateOf { settled() > 0f } }
+            if (settling) {
+                WalletRollingWord(if (confirmed) WalletHoldLabel else "Continue", style, rollsIn = false, shift, settled)
+                WalletRollingWord("Done", style.copy(color = WalletGreen), rollsIn = true, shift, settled)
+            } else {
+                WalletRollingWord("Continue", style, rollsIn = false, shift) { swap() }
+                WalletRollingWord(WalletHoldLabel, style, rollsIn = true, shift) { swap() }
+            }
         }
     }
 }
