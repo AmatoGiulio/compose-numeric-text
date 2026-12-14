@@ -17,18 +17,10 @@ import androidx.compose.ui.unit.sp
 import com.numerictext.compose.Text as NumericText
 import com.numerictext.compose.animateNumericText
 import java.math.BigDecimal
-import java.text.NumberFormat
-import java.util.Currency
-import java.util.Locale
 
 @Composable
 internal fun WalletBalanceIndicator(wallet: PaymentWallet, remaining: BigDecimal, scale: Float) {
-    val formatter = remember { NumberFormat.getNumberInstance(Locale.US).apply { maximumFractionDigits = 2 } }
-    val symbol = remember(wallet) { Currency.getInstance(wallet.locale).getSymbol(wallet.locale) }
-    val balance = remember(remaining, symbol) {
-        formatter.minimumFractionDigits = if (remaining.stripTrailingZeros().scale() > 0) 2 else 0
-        "${formatter.format(remaining)}\u00a0$symbol"
-    }
+    val balance = remember(remaining, wallet) { wallet.formatBalance(remaining) }
     val color = animateColorAsState(
         if (remaining.signum() < 0) MaterialTheme.colorScheme.error else Color.Black,
         label = "Balance label color",
@@ -36,7 +28,7 @@ internal fun WalletBalanceIndicator(wallet: PaymentWallet, remaining: BigDecimal
     Row(horizontalArrangement = Arrangement.spacedBy((5 * scale).dp), verticalAlignment = Alignment.CenterVertically) {
         Text("Available balance", fontFamily = walletTextFont, fontSize = (16 * scale).sp, color = Color.Black)
         NumericText(
-            balance, Modifier.animateNumericText(Locale.US, responsive = true),
+            balance, Modifier.animateNumericText(wallet.locale, responsive = true),
             style = TextStyle(
                 fontFamily = walletTextFont,
                 fontSize = (16 * scale).sp,
