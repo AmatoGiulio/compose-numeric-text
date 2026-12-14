@@ -64,6 +64,7 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
@@ -323,10 +324,8 @@ private fun WalletHeader(scale: Float, onBack: () -> Unit, onBalance: () -> Unit
         IconButton(onBack, Modifier.align(Alignment.CenterStart).padding(start = (4 * scale).dp)) {
             Icon(painterResource(R.drawable.ic_wallet_back), "Back to calculator", Modifier.size((24 * scale).dp))
         }
-        Image(
-            painterResource(R.drawable.wallet_dolly_logo), "Dolly",
-            Modifier.align(Alignment.Center).size((55 * scale).dp, (29 * scale).dp),
-        )
+        Text("dolly", Modifier.align(Alignment.Center), color = WalletBlack, fontFamily = walletTextFont,
+            fontSize = (26 * scale).sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-.02f).em)
         IconButton(
             onClick = onBalance,
             modifier = Modifier.align(Alignment.CenterEnd).padding(end = markEndPadding.dp),
