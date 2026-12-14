@@ -82,8 +82,8 @@ private fun Modifier.walletWave(state: WalletHoldState, confirmed: Boolean): Mod
             shader.setFloatUniform("time", time.floatValue)
             shader.setFloatUniform("dp", density)
             val light = RenderEffect.createRuntimeShaderEffect(shader, "content")
-            // The interface dissolves into focus blur as the light gathers.
-            val blur = 26.dp.toPx() * smoothFraction(level / .7f)
+            // A light blur that deepens along the whole hold: the keypad softens as it sinks, it is not masked off.
+            val blur = 14.dp.toPx() * smoothFraction(level)
             (if (blur < .5f) light else RenderEffect.createChainEffect(
                 light, RenderEffect.createBlurEffect(blur, blur, Shader.TileMode.CLAMP),
             )).asComposeRenderEffect()
@@ -92,6 +92,9 @@ private fun Modifier.walletWave(state: WalletHoldState, confirmed: Boolean): Mod
 }
 
 private const val WaveExit = 1.6f
+
+/** The wave level where the sinking interface crosses mid-tone, so what sits above it turns light. */
+internal const val WalletNightfall = .31f
 
 private fun smoothFraction(value: Float): Float {
     val t = value.coerceIn(0f, 1f)
@@ -134,8 +137,8 @@ private const val WalletWaveAgsl = """
         float2 sample = p - normalize(p - centre) * band * crest * mix(3.0, 30.0, height * height) * dp;
         half4 scene = content.eval(clamp(sample, float2(.5), resolution - .5));
 
-        // The interface sinks into the dark as the light gathers.
-        float dim = mix(smoothstep(.02, .45, level) * .88, 1.0, smoothstep(.15, .6, exit));
+        // The interface sinks into the dark as the light gathers. WalletNightfall marks its mid-tone.
+        float dim = mix(smoothstep(.02, .65, level) * .88, 1.0, smoothstep(.15, .6, exit));
         half3 rgb = mix(scene.rgb, deep.rgb, half(dim));
 
         // Pale core, soft accent, olive, then the theme's darker greens towards the edge.

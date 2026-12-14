@@ -144,7 +144,7 @@ internal fun PaymentScreen(onBack: () -> Unit) {
     val view = LocalView.current
     val darkTop by remember(hold) {
         derivedStateOf {
-            if (hold.darkens) hold.waveLevel > .22f else settledBalance != null
+            if (hold.darkens) hold.waveLevel > WalletNightfall else settledBalance != null
         }
     }
     // Read in composition: a read inside SideEffect alone would not rerun it when the light crosses the threshold.
