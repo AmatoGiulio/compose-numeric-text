@@ -2,7 +2,6 @@ package dev.numerictext.sample
 
 import android.graphics.RenderEffect
 import android.graphics.RuntimeShader
-import android.graphics.Shader
 import android.os.Build
 import androidx.annotation.RequiresApi
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -21,7 +20,6 @@ import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 
 /** Paints the hold as a rising colour wave; [confirmed] keeps it covering the screen behind the receipt. */
@@ -35,8 +33,10 @@ internal fun Modifier.walletElasticSurface(state: WalletHoldState, confirmed: Bo
 @Composable
 private fun Modifier.walletWave(state: WalletHoldState, confirmed: Boolean): Modifier {
     // Compiling AGSL takes a while; do it after the keypad intro instead of on the screen's first frame.
+    val softeners = remember { lazy { List(2) { RuntimeShader(WalletSoftenAgsl) } } }
     val shaderHolder = remember { lazy {
         RuntimeShader(WalletWaveAgsl).apply {
+            setColorUniform("paper", WalletBackground.toArgb())
             setColorUniform("deep", WalletInk.toArgb())
             setColorUniform("shade", WalletAccentInk.toArgb())
             setColorUniform("glow", WalletOlive.toArgb())
@@ -48,6 +48,7 @@ private fun Modifier.walletWave(state: WalletHoldState, confirmed: Boolean): Mod
     LaunchedEffect(shaderHolder) {
         delay(1_500)
         withFrameMillis { shaderHolder.value }
+        withFrameMillis { softeners.value }
     }
     val cover = remember { Animatable(0f) }
     LaunchedEffect(confirmed) {
@@ -76,43 +77,98 @@ private fun Modifier.walletWave(state: WalletHoldState, confirmed: Boolean): Mod
         val level = maxOf(smoothFraction(hold), WaveExit * cover.value)
         state.waveLevel = level
         renderEffect = if (state.motionScale == 0f || level <= 0f || size.width <= 0f) null else {
-            val shader = shaderHolder.value
-            shader.setFloatUniform("resolution", size.width, size.height)
-            shader.setFloatUniform("level", level)
-            shader.setFloatUniform("time", time.floatValue)
-            shader.setFloatUniform("dp", density)
-            val light = RenderEffect.createRuntimeShaderEffect(shader, "content")
-            // A light blur that deepens along the whole hold: the keypad softens as it sinks, it is not masked off.
-            val blur = 14.dp.toPx() * smoothFraction(level)
-            (if (blur < .5f) light else RenderEffect.createChainEffect(
-                light, RenderEffect.createBlurEffect(blur, blur, Shader.TileMode.CLAMP),
-            )).asComposeRenderEffect()
+            fun effect(shader: RuntimeShader): RenderEffect {
+                shader.setFloatUniform("resolution", size.width, size.height)
+                shader.setFloatUniform("level", level)
+                shader.setFloatUniform("time", time.floatValue)
+                shader.setFloatUniform("dp", density)
+                return RenderEffect.createRuntimeShaderEffect(shader, "content")
+            }
+            val light = effect(shaderHolder.value)
+            // Past the flash the interface is fully dark, so there is nothing left to soften.
+            (if (level >= WaveDark) light else {
+                val (across, down) = softeners.value
+                across.setFloatUniform("axis", 1f, 0f)
+                down.setFloatUniform("axis", 0f, 1f)
+                RenderEffect.createChainEffect(light, RenderEffect.createChainEffect(effect(down), effect(across)))
+            }).asComposeRenderEffect()
         }
     }
 }
 
 private const val WaveExit = 1.6f
 
-/** The wave level where the sinking interface crosses mid-tone, so what sits above it turns light. */
-internal const val WalletNightfall = .31f
+// The level where the flash peaks and the interface below it is fully dark.
+private const val WaveDark = 1.18f
+
+/**
+ * Whether the dark around the light has deepened enough at [y], a fraction of the screen height, for pale ink.
+ * Mirrors the shader's gap() and its darkening on the centre line. Both inks read alike at this depth.
+ */
+internal fun walletNightAt(y: Float, level: Float): Boolean {
+    val gap = (1.04f - y) - (.08f + .97f * level.coerceIn(0f, 1f))
+    return smoothFraction(level / .5f) * (1f - smoothFraction((gap + .05f) / .65f)) > .7f
+}
 
 private fun smoothFraction(value: Float): Float {
     val t = value.coerceIn(0f, 1f)
     return t * t * (3f - 2f * t)
 }
 
-private const val WalletWaveAgsl = """
+// The light's dome, shared by every pass so that whatever it touches answers to the same shape.
+private const val WalletAuraAgsl = """
     uniform shader content;
+    uniform float2 resolution;
+    uniform float level; // 0 to 1 while held, 1 to 1.6 as the light fills the screen and a wave runs back down
+    uniform float time;
+    uniform float dp;
+
+    // One soft dome, always convex upwards; on exit it swells over the screen and lifts away.
+    float2 auraCentre(float exit) {
+        return float2(resolution.x * (.5 + .03 * sin(time * .7)), resolution.y * (1.04 - exit * exit * 2.3));
+    }
+
+    float2 auraRadii(float exit) {
+        float rise = clamp(level, 0.0, 1.0);
+        float2 radii = float2(mix(.7, 1.3, rise) + exit * .5, mix(.08, 1.05, rise) + exit * 1.1) * resolution;
+        return radii * (1.0 + .015 * sin(time * 1.3));
+    }
+
+    // How far p is from the edge of the dome, in screen heights; negative inside. The interface reacts to this,
+    // so it changes from the bottom up, as the light approaches.
+    float gap(float2 p) {
+        float2 radii = auraRadii(0.0);
+        return (length((p - auraCentre(0.0)) / radii) - 1.0) * radii.y / resolution.y;
+    }
+"""
+
+// One axis of a blur whose radius follows the light. It trails the darkening, so the keys dim before they soften.
+private const val WalletSoftenAgsl = WalletAuraAgsl + """
+    uniform float2 axis;
+
+    half4 main(float2 p) {
+        float sigma = 8.0 * dp * smoothstep(.1, .6, level) * (1.0 - smoothstep(-.15, .35, gap(p)));
+        if (sigma < .5) return content.eval(p);
+        half4 sum = half4(0.0);
+        float total = 0.0;
+        for (int i = -8; i <= 8; i++) {
+            float k = float(i) * .3;
+            float weight = exp(-.5 * k * k);
+            sum += content.eval(clamp(p + axis * (k * sigma), float2(.5), resolution - .5)) * half(weight);
+            total += weight;
+        }
+        return sum / half(total);
+    }
+"""
+
+private const val WalletWaveAgsl = WalletAuraAgsl + """
+    layout(color) uniform half4 paper;
     layout(color) uniform half4 deep;
     layout(color) uniform half4 shade;
     layout(color) uniform half4 glow;
     layout(color) uniform half4 light;
     layout(color) uniform half4 core;
     layout(color) uniform half4 spark;
-    uniform float2 resolution;
-    uniform float level; // 0 to 1 while held, 1 to 1.6 as the light fills the screen and a wave runs back down
-    uniform float time;
-    uniform float dp;
 
     // The whole look for one moment of the exit: rising dome, flash, or the settled receipt glow.
     half3 look(float2 p, float exit) {
@@ -122,11 +178,8 @@ private const val WalletWaveAgsl = """
         float amp = smoothstep(0.0, .12, level);
         float settle = smoothstep(.55, 1.0, exit);
 
-        // One soft dome, always convex upwards; on exit it swells over the screen and lifts away.
-        float2 centre = float2(w * (.5 + .03 * sin(time * .7)), h * 1.04 - exit * exit * h * 2.3);
-        float2 radii = float2(w * mix(.7, 1.3, rise) + exit * w * .5, h * mix(.08, 1.05, rise) + exit * h * 1.1);
-        radii *= 1.0 + .015 * sin(time * 1.3);
-        float2 q = (p - centre) / radii;
+        float2 centre = auraCentre(exit);
+        float2 q = (p - centre) / auraRadii(exit);
         float r = length(q);
 
         // A thin lens rides just above the curve and follows it, so the dome stays the only shape.
@@ -137,9 +190,12 @@ private const val WalletWaveAgsl = """
         float2 sample = p - normalize(p - centre) * band * crest * mix(3.0, 30.0, height * height) * dp;
         half4 scene = content.eval(clamp(sample, float2(.5), resolution - .5));
 
-        // The interface sinks into the dark as the light gathers. WalletNightfall marks its mid-tone.
-        float dim = mix(smoothstep(.02, .65, level) * .88, 1.0, smoothstep(0.0, .3, exit));
-        half3 rgb = mix(scene.rgb, deep.rgb, half(dim));
+        // What the light approaches gives way in turn: it darkens, softens (in the pass before this one),
+        // then fades into the surface, and only then is it lit.
+        float away = gap(p);
+        float dark = .88 * smoothstep(0.0, .5, level) * (1.0 - smoothstep(-.05, .6, away));
+        float gone = smoothstep(.2, .7, level) * (1.0 - smoothstep(-.3, .2, away));
+        half3 rgb = mix(mix(scene.rgb, paper.rgb, half(gone)), deep.rgb, half(mix(dark, 1.0, smoothstep(0.0, .3, exit))));
 
         // Pale core, soft accent, olive, then the theme's darker greens towards the edge.
         float side = clamp(q.x * .8 + .15 * sin(time * .5), -1.0, 1.0);

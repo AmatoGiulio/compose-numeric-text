@@ -91,7 +91,7 @@ private const val WalletFlashLevels = .18f
 // About how long the hold takes to carry the light to WalletLabelSwapLevel, so the return matches the way in.
 private const val WalletLabelSwapMs = 330f
 
-private val WalletBackground = Color(0xFFF5F6ED)
+internal val WalletBackground = Color(0xFFF5F6ED)
 internal val WalletBlack = Color(0xFF1D1B20)
 internal val WalletSurface = Color(0xFFE1E7D2)
 internal val WalletInk = Color(0xFF262E1B)
@@ -144,7 +144,7 @@ internal fun PaymentScreen(onBack: () -> Unit) {
     val view = LocalView.current
     val darkTop by remember(hold) {
         derivedStateOf {
-            if (hold.darkens) hold.waveLevel > WalletNightfall else settledBalance != null
+            if (hold.darkens) walletNightAt(.02f, hold.waveLevel) else settledBalance != null
         }
     }
     // Read in composition: a read inside SideEffect alone would not rerun it when the light crosses the threshold.
@@ -253,16 +253,21 @@ internal fun PaymentScreen(onBack: () -> Unit) {
             }
         }
         // The money never leaves: the same amount stays put and crisp from typing to receipt,
-        // and only its colour answers the light behind it. It flips with the status bar instead of blending,
+        // and only its colour answers the light behind it. It flips as the dark reaches it instead of blending,
         // because halfway through a blend it would match the background and disappear.
         val night by animateFloatAsState(if (receipt) 1f else 0f,
             if (receipt) tween(450, delayMillis = 400) else tween(250), label = "Receipt night")
-        val lit = if (!hold.darkens) night else if (darkTop) 1f else 0f
+        var amountY by remember { mutableFloatStateOf(0f) }
+        val amountInDark by remember(hold) { derivedStateOf { walletNightAt(amountY, hold.waveLevel) } }
+        val lit = if (!hold.darkens) night else if (amountInDark) 1f else 0f
         WalletFrame { scale, landscape ->
             val top = if (landscape) 161 else 110
             val width = if (landscape) Modifier.width((272 * scale).dp) else Modifier.fillMaxWidth()
             WalletAmount(amount, wallet, lerp(WalletBlack, WalletSurface, lit), scale,
-                Modifier.offset(y = (top * scale).dp).then(width), fontSize = if (landscape) 74f else 86f)
+                Modifier.offset(y = (top * scale).dp).then(width).onGloballyPositioned {
+                    val host = hold.surfaceCoordinates
+                    if (host?.isAttached == true) amountY = host.localBoundingBoxOf(it).center.y / host.size.height
+                }, fontSize = if (landscape) 74f else 86f)
             AnimatedVisibility(
                 receipt, Modifier.offset(y = ((top - 20) * scale).dp).then(width),
                 enter = receiptFade + slideInVertically(receiptSlide) { -it },

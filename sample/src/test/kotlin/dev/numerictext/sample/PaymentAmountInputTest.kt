@@ -46,4 +46,12 @@ class PaymentAmountInputTest {
         }
         assertEquals("14.547,00\u00a0€", PaymentWallet.EUR.formatBalance(BigDecimal("14547.00")))
     }
+
+    @Test
+    fun darknessClimbsAheadOfTheLightAndCoversTheScreenBeforeTheFlash() {
+        fun nightfall(y: Float) = (0..100).first { walletNightAt(y, it / 100f) }
+        assertEquals(listOf(.8f, .5f, .24f, .02f).map(::nightfall).sorted(), listOf(.8f, .5f, .24f, .02f).map(::nightfall))
+        assertEquals(false, walletNightAt(.8f, 0f))
+        assertEquals(true, walletNightAt(.02f, 1f))
+    }
 }
