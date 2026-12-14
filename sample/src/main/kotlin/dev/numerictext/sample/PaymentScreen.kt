@@ -241,13 +241,18 @@ internal fun PaymentScreen(onBack: () -> Unit) {
         val receipt = settledBalance != null
         // Lands as the returning wave passes over the top of the screen.
         val receiptFade = fadeIn(tween(450, delayMillis = 400))
-        val receiptSlide = tween<IntOffset>(700, delayMillis = 400, easing = EaseOutCubic)
+        val receiptLine = receiptFade + slideInVertically(tween(700, delayMillis = 400, easing = EaseOutCubic)) { -it }
         AnimatedVisibility(
             receipt,
             enter = receiptFade,
             exit = fadeOut(tween(250)),
         ) {
-            WalletConfirmation(wallet, remaining, opaque = !hold.darkens)
+            // The wave behind is the page background; without the shader a plain night fill stands in.
+            Box(
+                Modifier.fillMaxSize()
+                    .then(if (hold.darkens) Modifier else Modifier.background(WalletInk))
+                    .clickable(interactionSource = null, indication = null) {},
+            )
         }
         // The money never leaves: the same amount stays put and crisp from typing to receipt,
         // and only its colour answers the light behind it. It flips as the dark reaches it instead of blending,
@@ -267,7 +272,7 @@ internal fun PaymentScreen(onBack: () -> Unit) {
                 }, fontSize = if (landscape) 74f else 86f)
             AnimatedVisibility(
                 receipt, Modifier.offset(y = ((top - 20) * scale).dp).then(width),
-                enter = receiptFade + slideInVertically(receiptSlide) { -it },
+                enter = receiptLine,
                 exit = fadeOut(tween(250)),
             ) {
                 Text(
@@ -278,6 +283,15 @@ internal fun PaymentScreen(onBack: () -> Unit) {
                     fontFamily = walletTextFont, fontSize = (18 * scale).sp, textAlign = TextAlign.Center,
                     color = WalletSurface.copy(alpha = .72f),
                 )
+            }
+            // The balance returns exactly where it was, arriving like the line above the amount.
+            AnimatedVisibility(
+                receipt && remaining != null, Modifier.walletBalancePlace(scale, landscape),
+                enter = receiptLine, exit = fadeOut(tween(250)),
+            ) {
+                Box(contentAlignment = Alignment.TopCenter) {
+                    if (remaining != null) WalletBalanceIndicator(wallet, remaining, scale, "Remaining balance", WalletSurface)
+                }
             }
         }
         // One button for the whole payment, above every layer: it stays crisp under the finger, outlives the flash
@@ -339,25 +353,6 @@ private fun WalletRollingWord(word: String, style: TextStyle, rollsIn: Boolean, 
                 val blur = sin(PI.toFloat() * t) * shift * .35f
                 renderEffect = if (blur > .5f) BlurEffect(0f, blur, TileMode.Decal) else null
             }, style = style)
-        }
-    }
-}
-
-@Composable
-private fun WalletConfirmation(wallet: PaymentWallet, remaining: BigDecimal?, opaque: Boolean) {
-    // The wave behind is the page background; without the shader a plain night fill stands in.
-    Box(
-        Modifier.fillMaxSize()
-            .then(if (opaque) Modifier.background(WalletInk) else Modifier)
-            .clickable(interactionSource = null, indication = null) {},
-    ) {
-        WalletFrame { scale, landscape ->
-            // The receipt is the same screen after the light: the balance returns exactly where it was.
-            if (remaining != null) {
-                Box(Modifier.walletBalancePlace(scale, landscape), contentAlignment = Alignment.TopCenter) {
-                    WalletBalanceIndicator(wallet, remaining, scale, "Remaining balance", WalletSurface)
-                }
-            }
         }
     }
 }
