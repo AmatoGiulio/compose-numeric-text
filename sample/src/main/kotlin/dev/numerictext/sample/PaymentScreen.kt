@@ -338,7 +338,7 @@ private fun WalletConfirmation(wallet: PaymentWallet, remaining: BigDecimal?, op
             // The receipt is the same screen after the light: the balance returns exactly where it was.
             if (remaining != null) {
                 Box(Modifier.walletBalancePlace(scale, landscape), contentAlignment = Alignment.TopCenter) {
-                    WalletBalanceIndicator(wallet, remaining, scale, WalletSurface)
+                    WalletBalanceIndicator(wallet, remaining, scale, "Remaining balance", WalletSurface)
                 }
             }
             Button(
