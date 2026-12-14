@@ -8,6 +8,7 @@ import org.xmlpull.v1.XmlPullParser
 import org.xmlpull.v1.XmlPullParserException
 import java.io.IOException
 import java.math.BigDecimal
+import java.math.MathContext
 import java.math.RoundingMode
 import java.net.URL
 import java.time.LocalDate
@@ -20,15 +21,23 @@ internal data class WalletExchangeRates(val date: LocalDate, val usd: BigDecimal
         require(usd.signum() > 0 && gbp.signum() > 0)
     }
 
-    fun available(wallet: PaymentWallet): BigDecimal {
-        val rate = when (wallet) {
-            PaymentWallet.EUR -> BigDecimal.ONE
-            PaymentWallet.USD -> usd
-            PaymentWallet.GBP -> gbp
-        }
-        return (WalletStartingBalance * rate).setScale(2, RoundingMode.HALF_UP)
+    fun rate(wallet: PaymentWallet): BigDecimal = when (wallet) {
+        PaymentWallet.EUR -> BigDecimal.ONE
+        PaymentWallet.USD -> usd
+        PaymentWallet.GBP -> gbp
     }
 }
+
+/** The euro [balance] in the currency that [rate] converts to, rounded to cents. */
+internal fun walletAvailable(balance: BigDecimal, rate: BigDecimal): BigDecimal =
+    (balance * rate).setScale(2, RoundingMode.HALF_UP)
+
+/**
+ * The euro balance left after paying [amount] in the currency that [rate] converts to. It starts from the rounded
+ * balance on screen, so converting back always lands on the cents that were shown.
+ */
+internal fun walletBalanceAfter(balance: BigDecimal, amount: BigDecimal, rate: BigDecimal): BigDecimal =
+    (walletAvailable(balance, rate) - amount).divide(rate, MathContext.DECIMAL64)
 
 internal suspend fun loadWalletExchangeRates(context: Context, onCached: (WalletExchangeRates) -> Unit): WalletExchangeRates? {
     val cache = context.getSharedPreferences("wallet_exchange_rates", Context.MODE_PRIVATE)

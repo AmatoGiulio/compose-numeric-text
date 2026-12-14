@@ -27,10 +27,23 @@ class PaymentAmountInputTest {
     @Test
     fun convertsEuroBalanceUsingThePublishedRateAndRoundsToCents() {
         val rates = WalletExchangeRates(LocalDate.of(2026, 12, 10), BigDecimal("1.0855"), BigDecimal("0.834185"))
-        assertEquals(BigDecimal("15000.00"), rates.available(PaymentWallet.EUR))
-        assertEquals(BigDecimal("16282.50"), rates.available(PaymentWallet.USD))
-        assertEquals(BigDecimal("12512.78"), rates.available(PaymentWallet.GBP))
+        assertEquals(BigDecimal("15000.00"), walletAvailable(WalletStartingBalance, rates.rate(PaymentWallet.EUR)))
+        assertEquals(BigDecimal("16282.50"), walletAvailable(WalletStartingBalance, rates.rate(PaymentWallet.USD)))
+        assertEquals(BigDecimal("12512.78"), walletAvailable(WalletStartingBalance, rates.rate(PaymentWallet.GBP)))
         assertEquals(',', PaymentWallet.EUR.decimalSeparator)
         assertEquals("999999", editPaymentDraft("999999", '1'))
+    }
+
+    @Test
+    fun paymentLeavesExactlyTheBalanceShownBeforeConfirming() {
+        for (rate in listOf(BigDecimal.ONE, BigDecimal("1.0855"), BigDecimal("0.834185"))) {
+            var balance = WalletStartingBalance
+            for (amount in listOf("453", "0.01", "99.99", "7000.35").map(::BigDecimal)) {
+                val shown = walletAvailable(balance, rate) - amount
+                balance = walletBalanceAfter(balance, amount, rate)
+                assertEquals(shown, walletAvailable(balance, rate))
+            }
+        }
+        assertEquals("14.547,00\u00a0€", PaymentWallet.EUR.formatBalance(BigDecimal("14547.00")))
     }
 }

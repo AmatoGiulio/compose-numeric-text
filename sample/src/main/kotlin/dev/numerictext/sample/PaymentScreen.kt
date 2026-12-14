@@ -132,13 +132,16 @@ internal fun PaymentScreen(onBack: () -> Unit) {
     var draft by rememberSaveable { mutableStateOf("0") }
     var balanceOpen by rememberSaveable { mutableStateOf(false) }
     var reviewOpen by rememberSaveable { mutableStateOf(false) }
-    var confirmedAmount by rememberSaveable { mutableStateOf<String?>(null) }
+    // Kept in euro at full precision, so paying in another currency leaves exactly the balance that was shown.
+    var balance by rememberSaveable { mutableStateOf(WalletStartingBalance) }
+    // The balance a confirmed payment leaves; null until then. Done makes it the new balance.
+    var settledBalance by rememberSaveable { mutableStateOf<BigDecimal?>(null) }
     val hold = rememberWalletHold(WalletPaymentHold)
     // Keep the status bar icons legible while the light darkens the top of the screen.
     val view = LocalView.current
     val darkTop by remember(hold) {
         derivedStateOf {
-            if (hold.darkens) hold.waveLevel > .22f else confirmedAmount != null
+            if (hold.darkens) hold.waveLevel > .22f else settledBalance != null
         }
     }
     // Read in composition: a read inside SideEffect alone would not rerun it when the light crosses the threshold.
@@ -159,16 +162,17 @@ internal fun PaymentScreen(onBack: () -> Unit) {
     }
     val amount = remember(wallet, draft) { wallet.formatDraft(draft) }
     val value = remember(draft) { draft.removeSuffix(".").toBigDecimal() }
-    val available = if (wallet == PaymentWallet.EUR) WalletStartingBalance else rates?.available(wallet)
+    val rate = if (wallet == PaymentWallet.EUR) BigDecimal.ONE else rates?.rate(wallet)
+    val available = rate?.let { walletAvailable(balance, it) }
     val remaining = available?.subtract(value)
     val canContinue = value.signum() > 0 && remaining != null && remaining.signum() >= 0
     val commitPayment = {
-        if (canContinue && confirmedAmount == null) {
-            confirmedAmount = amount
+        if (canContinue && settledBalance == null) {
+            settledBalance = walletBalanceAfter(balance, value, rate)
             true
         } else false
     }
-    val reviewPayment = { if (canContinue && confirmedAmount == null) reviewOpen = true }
+    val reviewPayment = { if (canContinue && settledBalance == null) reviewOpen = true }
     val rateStatus = if (ratesLoading) "Loading exchange rate…" else "Exchange rate unavailable"
     val showBalance: () -> Unit = { balanceOpen = true }
     val changeWallet: (PaymentWallet) -> Unit = {
@@ -185,7 +189,7 @@ internal fun PaymentScreen(onBack: () -> Unit) {
     var walletBounds by remember { mutableStateOf<LayoutCoordinates?>(null) }
 
     MaterialExpressiveTheme(colorScheme = walletColors) { Box {
-        Surface(Modifier.fillMaxSize().walletElasticSurface(hold, confirmedAmount != null)) {
+        Surface(Modifier.fillMaxSize().walletElasticSurface(hold, settledBalance != null)) {
             WalletFrame { scale, landscape ->
                 if (landscape) {
                     WalletHeader(scale, onBack, showBalance, Modifier.width((272 * scale).dp))
@@ -206,14 +210,14 @@ internal fun PaymentScreen(onBack: () -> Unit) {
         }
         // The pay button sits above the light's layer, so it stays crisp under the finger for the whole hold.
         WalletFrame(Modifier.graphicsLayer { alpha = 1f - ((hold.waveLevel - 1f) / WalletFlashLevels).coerceIn(0f, 1f) }) { scale, landscape ->
-            WalletContinue(canContinue, confirmedAmount != null, reviewPayment, commitPayment, hold, scale,
+            WalletContinue(canContinue, settledBalance != null, reviewPayment, commitPayment, hold, scale,
                 Modifier.walletActionPlace(scale, landscape))
         }
         if (balanceOpen) {
-            val message = available?.let { balance ->
+            val message = available?.let { current ->
                 val rateDate = rates?.date?.takeIf { wallet != PaymentWallet.EUR }
                 val source = rateDate?.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM))
-                wallet.formatBalance(balance) + if (source != null) "\nECB reference rate · $source" else ""
+                wallet.formatBalance(current) + if (source != null) "\nECB reference rate · $source" else ""
             } ?: rateStatus
             WalletDialog(wallet.label, message, "Close") { balanceOpen = false }
         }
@@ -232,7 +236,7 @@ internal fun PaymentScreen(onBack: () -> Unit) {
                 },
             )
         }
-        val receipt = confirmedAmount != null
+        val receipt = settledBalance != null
         // Lands as the returning wave passes over the top of the screen.
         val receiptFade = fadeIn(tween(450, delayMillis = 400))
         val receiptSlide = tween<IntOffset>(700, delayMillis = 400, easing = EaseOutCubic)
@@ -242,7 +246,8 @@ internal fun PaymentScreen(onBack: () -> Unit) {
             exit = fadeOut(tween(250)),
         ) {
             WalletConfirmation(opaque = !hold.darkens) {
-                confirmedAmount = null
+                balance = settledBalance ?: balance
+                settledBalance = null
                 draft = "0"
             }
         }
