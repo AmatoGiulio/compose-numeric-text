@@ -273,7 +273,7 @@ internal fun PaymentScreen(onBack: () -> Unit) {
                 Modifier.offset(y = (top * scale).dp).then(width).onGloballyPositioned {
                     val host = hold.surfaceCoordinates
                     if (host?.isAttached == true) amountY = host.localBoundingBoxOf(it).center.y / host.size.height
-                }.walletWrapped(9.dp, WalletSurface) { if (hold.darkens) walletWrap(hold.waveLevel, 1.28f) else 0f }, fontSize = if (landscape) 74f else 86f)
+                }.walletWrapped(9.dp, WalletSurface) { if (hold.darkens) walletSoak(hold.waveLevel, amountY) else 0f }, fontSize = if (landscape) 74f else 86f)
             AnimatedVisibility(
                 receipt, Modifier.offset(y = ((top - 20) * scale).dp).then(width),
                 enter = receiptLine,
@@ -339,6 +339,16 @@ private fun WalletFrame(modifier: Modifier = Modifier, content: @Composable BoxS
 private fun walletWrap(level: Float, until: Float): Float {
     fun ease(t: Float) = t.coerceIn(0f, 1f).let { it * it * (3f - 2f * it) }
     return ease((level - .94f) / .16f) * (1f - ease((level - until) / .16f))
+}
+
+/**
+ * The amount gives way in the order of everything else: from the moment the light reaches [y], barely at first
+ * so it stays readable through the hold, and fully in the flash.
+ */
+private fun walletSoak(level: Float, y: Float): Float {
+    val arrival = walletArrival(y)
+    val soaked = ((level - arrival) / (1.1f - arrival)).coerceIn(0f, 1f)
+    return minOf(soaked * soaked, walletWrap(maxOf(level, 1.1f), 1.28f))
 }
 
 /** Softens content and steeps it in [light] while the flash holds it, without moving it or taking it away. */

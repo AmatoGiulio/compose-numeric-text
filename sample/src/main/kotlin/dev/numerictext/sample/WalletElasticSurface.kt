@@ -98,6 +98,9 @@ private fun Modifier.walletWave(state: WalletHoldState, confirmed: Boolean): Mod
 
 private const val WaveExit = 1.6f
 
+/** The wave level at which the edge of the light reaches [y], a fraction of the screen height. */
+internal fun walletArrival(y: Float): Float = (.96f - y) / .97f
+
 // The level where the flash peaks and the interface below it is fully dark.
 private const val WaveDark = 1.18f
 
