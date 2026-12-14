@@ -26,6 +26,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -520,7 +521,13 @@ private fun WalletAction(
             Modifier.fillMaxSize().background(WalletSurface).clearAndSetSemantics { contentDescription = spoken },
             contentAlignment = Alignment.Center,
         ) {
-            Box(Modifier.matchParentSize().graphicsLayer { alpha = active * (1f - settled()) }.then(surface))
+            Box(Modifier.matchParentSize().graphicsLayer { alpha = active * if (confirmed) 1f else 1f - settled() }.then(surface))
+            // Green reaches Done's pale surface through olive, because a straight blend between the two turns grey.
+            if (confirmed) Box(Modifier.matchParentSize().drawBehind {
+                val turn = settled() * 2f
+                drawRect(WalletOlive, alpha = turn.coerceIn(0f, 1f))
+                drawRect(WalletSurface, alpha = (turn - 1f).coerceIn(0f, 1f))
+            })
             // "Continue" turns into "Hold to send" on the same progress as the light, so the words move with it.
             val color = lerp(WalletInk.copy(alpha = .4f), WalletSurface, active)
             val shift = with(LocalDensity.current) { (14 * scale).dp.toPx() }
