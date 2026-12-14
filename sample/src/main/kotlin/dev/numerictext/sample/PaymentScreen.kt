@@ -138,7 +138,7 @@ internal fun PaymentScreen(onBack: () -> Unit) {
     val view = LocalView.current
     val darkTop by remember(hold) {
         derivedStateOf {
-            hold.waveLevel > .22f || (confirmedAmount != null && (!hold.shaderAvailable || hold.motionScale == 0f))
+            if (hold.darkens) hold.waveLevel > .22f else confirmedAmount != null
         }
     }
     // Read in composition: a read inside SideEffect alone would not rerun it when the light crosses the threshold.
@@ -186,52 +186,29 @@ internal fun PaymentScreen(onBack: () -> Unit) {
 
     MaterialExpressiveTheme(colorScheme = walletColors) { Box {
         Surface(Modifier.fillMaxSize().walletElasticSurface(hold, confirmedAmount != null)) {
-            BoxWithConstraints(
-                Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)
-                    .onGloballyPositioned { walletBounds = it },
-            ) {
-                if (maxWidth > maxHeight) {
-                    val scale = minOf(maxWidth.value / 700f, maxHeight.value / 470f, 1f)
-                    Box(Modifier.align(Alignment.Center).size((700 * scale).dp, (470 * scale).dp)) {
-                        WalletHeader(scale, onBack, showBalance, Modifier.width((272 * scale).dp))
-                        WalletAmount(amount, wallet, remaining, rateStatus, scale,
-                            Modifier.offset(y = (161 * scale).dp).width((272 * scale).dp))
-                        WalletRecipient(wallet, currencyMenu, scale,
-                            Modifier.offset(y = (309 * scale).dp).width((272 * scale).dp))
-                        WalletKeypad(scale, typeKey, Modifier.offset(x = (288 * scale).dp, y = (4 * scale).dp))
-                    }
+            WalletFrame { scale, landscape ->
+                if (landscape) {
+                    WalletHeader(scale, onBack, showBalance, Modifier.width((272 * scale).dp))
+                    WalletBalance(wallet, remaining, rateStatus, scale,
+                        Modifier.offset(y = (262 * scale).dp).width((272 * scale).dp))
+                    WalletRecipient(wallet, currencyMenu, scale,
+                        Modifier.offset(y = (309 * scale).dp).width((272 * scale).dp))
+                    WalletKeypad(scale, typeKey, Modifier.offset(x = (288 * scale).dp, y = (4 * scale).dp))
                 } else {
-                    val scale = minOf(maxWidth.value / 412f, maxHeight.value / 840f)
-                    Box(Modifier.align(Alignment.Center).size((412 * scale).dp, (840 * scale).dp)) {
-                        WalletHeader(scale, onBack, showBalance, Modifier.fillMaxWidth())
-                        WalletAmount(amount, wallet, remaining, rateStatus, scale,
-                            Modifier.offset(y = (110 * scale).dp).fillMaxWidth(), fontSize = 86f)
-                        WalletRecipient(wallet, currencyMenu, scale,
-                            Modifier.offset(y = (282 * scale).dp).fillMaxWidth())
-                        WalletKeypad(scale, typeKey, Modifier.offset(y = (360 * scale).dp), rowPitch = 97.8f)
-                    }
+                    WalletHeader(scale, onBack, showBalance, Modifier.fillMaxWidth())
+                    WalletBalance(wallet, remaining, rateStatus, scale,
+                        Modifier.offset(y = (211 * scale).dp).fillMaxWidth())
+                    WalletRecipient(wallet, currencyMenu, scale,
+                        Modifier.offset(y = (282 * scale).dp).fillMaxWidth())
+                    WalletKeypad(scale, typeKey, Modifier.offset(y = (360 * scale).dp), rowPitch = 97.8f)
                 }
             }
         }
         // The pay button sits above the light's layer, so it stays crisp under the finger for the whole hold.
-        // This mirrors the frame above. The currency menu follows it so its dismiss area still covers the button.
-        BoxWithConstraints(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
-            val flash = Modifier.graphicsLayer { alpha = 1f - ((hold.waveLevel - 1f) / WalletFlashLevels).coerceIn(0f, 1f) }
-            if (maxWidth > maxHeight) {
-                val scale = minOf(maxWidth.value / 700f, maxHeight.value / 470f, 1f)
-                Box(Modifier.align(Alignment.Center).size((700 * scale).dp, (470 * scale).dp)) {
-                    WalletContinue(canContinue, confirmedAmount != null, reviewPayment, commitPayment, hold, scale,
-                        Modifier.offset(x = (304 * scale).dp, y = (404 * scale).dp).then(flash))
-                }
-            } else {
-                val scale = minOf(maxWidth.value / 412f, maxHeight.value / 840f)
-                Box(Modifier.align(Alignment.Center).size((412 * scale).dp, (840 * scale).dp)) {
-                    WalletContinue(canContinue, confirmedAmount != null, reviewPayment, commitPayment, hold, scale,
-                        Modifier.align(Alignment.TopEnd).padding(end = (WalletContentMargin * scale).dp)
-                            .offset(y = (764 * scale).dp).then(flash))
-                }
-            }
-            WalletCurrencyOverlay(currencyMenu, walletBounds, wallet, changeWallet, Modifier.matchParentSize())
+        WalletFrame(Modifier.graphicsLayer { alpha = 1f - ((hold.waveLevel - 1f) / WalletFlashLevels).coerceIn(0f, 1f) }) { scale, landscape ->
+            WalletContinue(canContinue, confirmedAmount != null, reviewPayment, commitPayment, hold, scale,
+                if (landscape) Modifier.offset(x = (304 * scale).dp, y = (404 * scale).dp)
+                else Modifier.align(Alignment.TopEnd).padding(end = (WalletContentMargin * scale).dp).offset(y = (764 * scale).dp))
         }
         if (balanceOpen) {
             val message = available?.let { balance ->
@@ -256,24 +233,59 @@ internal fun PaymentScreen(onBack: () -> Unit) {
                 },
             )
         }
-        val receipt = confirmedAmount
-        var shownReceipt by remember { mutableStateOf("") }
-        if (receipt != null) shownReceipt = receipt
+        val receipt = confirmedAmount != null
+        // Lands as the returning wave passes over the top of the screen.
+        val receiptFade = fadeIn(tween(450, delayMillis = 400))
+        val receiptSlide = tween<IntOffset>(700, delayMillis = 400, easing = EaseOutCubic)
         AnimatedVisibility(
-            receipt != null,
-            // Lands as the returning wave passes over the top of the screen.
-            enter = fadeIn(tween(450, delayMillis = 400)) +
-                slideInVertically(tween(700, delayMillis = 400, easing = EaseOutCubic)) { -it / 8 },
+            receipt,
+            enter = receiptFade + slideInVertically(receiptSlide) { -it / 8 },
             exit = fadeOut(tween(250)),
         ) {
-            WalletConfirmation(shownReceipt, opaque = !hold.shaderAvailable || hold.motionScale == 0f) {
+            WalletConfirmation(opaque = !hold.darkens) {
                 confirmedAmount = null
                 draft = "0"
             }
         }
+        // The money never leaves: the same amount stays put and crisp from typing to receipt,
+        // and only its colour answers the light behind it. It flips with the status bar instead of blending,
+        // because halfway through a blend it would match the background and disappear.
+        val night by animateFloatAsState(if (receipt) 1f else 0f,
+            if (receipt) tween(450, delayMillis = 400) else tween(250), label = "Receipt night")
+        val lit = if (!hold.darkens) night else if (darkTop) 1f else 0f
+        WalletFrame { scale, landscape ->
+            val top = if (landscape) 161 else 110
+            val width = if (landscape) Modifier.width((272 * scale).dp) else Modifier.fillMaxWidth()
+            WalletAmount(amount, wallet, lerp(WalletBlack, WalletSurface, lit), scale,
+                Modifier.offset(y = (top * scale).dp).then(width), fontSize = if (landscape) 74f else 86f)
+            AnimatedVisibility(
+                receipt, Modifier.offset(y = ((top - 20) * scale).dp).then(width),
+                enter = receiptFade + slideInVertically(receiptSlide) { -it },
+                exit = fadeOut(tween(250)),
+            ) {
+                Text("Payment sent", fontFamily = walletTextFont, fontSize = (18 * scale).sp, textAlign = TextAlign.Center,
+                    color = WalletSurface.copy(alpha = .72f))
+            }
+        }
+        Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).onGloballyPositioned { walletBounds = it }) {
+            WalletCurrencyOverlay(currencyMenu, walletBounds, wallet, changeWallet, Modifier.matchParentSize())
+        }
     } }
 }
 
+/** Every layer of the screen places its content in this same scaled frame, so the layers line up. */
+@Composable
+private fun WalletFrame(modifier: Modifier = Modifier, content: @Composable BoxScope.(scale: Float, landscape: Boolean) -> Unit) {
+    BoxWithConstraints(modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
+        val landscape = maxWidth > maxHeight
+        val (width, height) = if (landscape) 700f to 470f else 412f to 840f
+        val fit = minOf(maxWidth.value / width, maxHeight.value / height)
+        val scale = if (landscape) minOf(fit, 1f) else fit
+        Box(Modifier.align(Alignment.Center).size((width * scale).dp, (height * scale).dp)) { content(scale, landscape) }
+    }
+}
+
+/** Rolls a word letter by letter, as the library rolls digits; the library itself only animates text with digits. */
 @Composable
 private fun WalletRollingWord(word: String, style: TextStyle, rollsIn: Boolean, shift: Float, progress: () -> Float) {
     Row {
@@ -295,7 +307,7 @@ private fun WalletRollingWord(word: String, style: TextStyle, rollsIn: Boolean, 
 }
 
 @Composable
-private fun WalletConfirmation(amount: String, opaque: Boolean, onDone: () -> Unit) {
+private fun WalletConfirmation(opaque: Boolean, onDone: () -> Unit) {
     // The wave behind is the page background; without the shader a plain night fill stands in.
     Box(
         Modifier.fillMaxSize()
@@ -304,11 +316,6 @@ private fun WalletConfirmation(amount: String, opaque: Boolean, onDone: () -> Un
             .windowInsetsPadding(WindowInsets.safeDrawing)
             .padding(horizontal = 24.dp, vertical = 32.dp),
     ) {
-        Column(Modifier.align(Alignment.TopCenter).padding(top = 48.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Text("Payment sent", fontFamily = walletTextFont, fontSize = 18.sp, color = WalletSurface.copy(alpha = .72f))
-            Spacer(Modifier.height(12.dp))
-            Text(amount, fontFamily = walletAmountFont, fontSize = 56.sp, color = WalletSurface, textAlign = TextAlign.Center)
-        }
         Button(
             onClick = onDone,
             modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(56.dp),
@@ -342,51 +349,54 @@ private fun WalletHeader(scale: Float, onBack: () -> Unit, onBalance: () -> Unit
 
 @Composable
 private fun WalletAmount(
-    amount: String, wallet: PaymentWallet, remaining: BigDecimal?, rateStatus: String, scale: Float,
-    modifier: Modifier, fontSize: Float = 74f,
+    amount: String, wallet: PaymentWallet, color: Color, scale: Float, modifier: Modifier, fontSize: Float,
 ) {
-    Column(modifier.padding(horizontal = (17 * scale).dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        BoxWithConstraints(Modifier.fillMaxWidth().height((106 * scale).dp), contentAlignment = Alignment.Center) {
-            val style = TextStyle(
-                fontFamily = walletAmountFont,
-                fontSize = (fontSize * scale).sp,
-                fontWeight = FontWeight.Medium,
-                fontFeatureSettings = "tnum",
-                textAlign = TextAlign.Center,
-                textDirection = TextDirection.Ltr,
-                platformStyle = PlatformTextStyle(includeFontPadding = false),
-            )
-            val measurer = rememberTextMeasurer()
-            val density = LocalDensity.current
-            fun measure(text: String) = measurer.measure(text, style, maxLines = 1, softWrap = false).size
-            val widest = remember(style, measurer) {
-                PaymentWallet.entries.map { measure(it.formatDraft(LargestPaymentDraft)) }
-            }
-            val textSize = remember(amount, style, measurer) { measure(amount) }
-            val available = constraints.maxWidth
-            val textScale = minOf(1f, available.toFloat() / textSize.width.coerceAtLeast(1))
-            val lineWidth = with(density) { maxOf(available, widest.maxOf { it.width }, textSize.width).toDp() }
-            val lineHeight = with(density) { maxOf(widest.maxOf { it.height }, textSize.height).toDp() }
-            // Use one rolling line for all currencies and fit its visible width after drawing.
-            NumericText(
-                amount,
-                Modifier.requiredSize(lineWidth, lineHeight).graphicsLayer {
-                    scaleX = textScale
-                    scaleY = textScale
-                }.animateNumericText(wallet.locale, responsive = true),
-                style = style, color = WalletBlack, maxLines = 1, softWrap = false,
-            )
+    BoxWithConstraints(
+        modifier.padding(horizontal = (17 * scale).dp).height((106 * scale).dp), contentAlignment = Alignment.Center,
+    ) {
+        val style = TextStyle(
+            fontFamily = walletAmountFont,
+            fontSize = (fontSize * scale).sp,
+            fontWeight = FontWeight.Medium,
+            fontFeatureSettings = "tnum",
+            textAlign = TextAlign.Center,
+            textDirection = TextDirection.Ltr,
+            platformStyle = PlatformTextStyle(includeFontPadding = false),
+        )
+        val measurer = rememberTextMeasurer()
+        val density = LocalDensity.current
+        fun measure(text: String) = measurer.measure(text, style, maxLines = 1, softWrap = false).size
+        val widest = remember(style, measurer) {
+            PaymentWallet.entries.map { measure(it.formatDraft(LargestPaymentDraft)) }
         }
-        Column(Modifier.offset(y = (-5 * scale).dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            if (remaining != null) {
-                WalletBalanceIndicator(wallet, remaining, scale)
-            } else {
-                Text(rateStatus, fontFamily = walletTextFont, fontSize = (16 * scale).sp, color = WalletInk)
-            }
-            if (remaining != null && remaining.signum() < 0) {
-                Text("Amount exceeds your balance", fontFamily = walletTextFont, fontSize = 14.sp,
-                    color = MaterialTheme.colorScheme.error, textAlign = TextAlign.Center)
-            }
+        val textSize = remember(amount, style, measurer) { measure(amount) }
+        val available = constraints.maxWidth
+        val textScale = minOf(1f, available.toFloat() / textSize.width.coerceAtLeast(1))
+        val lineWidth = with(density) { maxOf(available, widest.maxOf { it.width }, textSize.width).toDp() }
+        val lineHeight = with(density) { maxOf(widest.maxOf { it.height }, textSize.height).toDp() }
+        // Use one rolling line for all currencies and fit its visible width after drawing.
+        NumericText(
+            amount,
+            Modifier.requiredSize(lineWidth, lineHeight).graphicsLayer {
+                scaleX = textScale
+                scaleY = textScale
+            }.animateNumericText(wallet.locale, responsive = true),
+            style = style, color = color, maxLines = 1, softWrap = false,
+        )
+    }
+}
+
+@Composable
+private fun WalletBalance(wallet: PaymentWallet, remaining: BigDecimal?, rateStatus: String, scale: Float, modifier: Modifier) {
+    Column(modifier.padding(horizontal = (17 * scale).dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        if (remaining != null) {
+            WalletBalanceIndicator(wallet, remaining, scale)
+        } else {
+            Text(rateStatus, fontFamily = walletTextFont, fontSize = (16 * scale).sp, color = WalletInk)
+        }
+        if (remaining != null && remaining.signum() < 0) {
+            Text("Amount exceeds your balance", fontFamily = walletTextFont, fontSize = 14.sp,
+                color = MaterialTheme.colorScheme.error, textAlign = TextAlign.Center)
         }
     }
 }

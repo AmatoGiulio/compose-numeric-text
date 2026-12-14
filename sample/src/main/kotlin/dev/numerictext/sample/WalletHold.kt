@@ -64,6 +64,8 @@ internal class WalletHoldState(val spec: WalletHoldSpec, val shaderAvailable: Bo
     var motionScale by mutableFloatStateOf(1f)
     /** How far the confirmation light has travelled, as drawn; 0 when the screen shows plain UI. */
     var waveLevel by mutableFloatStateOf(0f)
+    /** Whether the light is drawn at all; without it the receipt brings its own dark ground. */
+    val darkens get() = shaderAvailable && motionScale > 0f
 
     fun finish(active: WalletHoldAttempt, endedAt: Long) {
         if (attempt !== active) return
