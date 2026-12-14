@@ -121,6 +121,7 @@ internal val walletTextFont = FontFamily(
 )
 private val walletAmountFont = FontFamily(walletBricolage(FontWeight.Medium, 74f))
 private val walletKeyRows = listOf("123", "456", "789", ".0⌫")
+private const val WalletContentMargin = 16f
 private const val WalletContentEndInset = 15f
 private const val WalletMarkRightExtent = 17.4f
 private const val ExchangeRefreshIntervalMs = 5 * 60 * 1000L
@@ -207,7 +208,7 @@ internal fun PaymentScreen(onBack: () -> Unit) {
                             Modifier.offset(y = (110 * scale).dp).fillMaxWidth(), fontSize = 86f)
                         WalletRecipient(wallet, currencyMenu, scale,
                             Modifier.offset(y = (282 * scale).dp).fillMaxWidth())
-                        WalletKeypad(scale, typeKey, Modifier.offset(y = (360 * scale).dp), rowPitch = 103.5f)
+                        WalletKeypad(scale, typeKey, Modifier.offset(y = (360 * scale).dp), rowPitch = 97.8f)
                     }
                 }
             }
@@ -220,14 +221,14 @@ internal fun PaymentScreen(onBack: () -> Unit) {
                 val scale = minOf(maxWidth.value / 700f, maxHeight.value / 470f, 1f)
                 Box(Modifier.align(Alignment.Center).size((700 * scale).dp, (470 * scale).dp)) {
                     WalletContinue(canContinue, confirmedAmount != null, reviewPayment, commitPayment, hold, scale,
-                        Modifier.offset(x = (305 * scale).dp, y = (404 * scale).dp).then(flash))
+                        Modifier.offset(x = (304 * scale).dp, y = (404 * scale).dp).then(flash))
                 }
             } else {
                 val scale = minOf(maxWidth.value / 412f, maxHeight.value / 840f)
                 Box(Modifier.align(Alignment.Center).size((412 * scale).dp, (840 * scale).dp)) {
                     WalletContinue(canContinue, confirmedAmount != null, reviewPayment, commitPayment, hold, scale,
-                        Modifier.align(Alignment.TopEnd).padding(end = (12 * scale).dp)
-                            .offset(y = (784 * scale).dp).then(flash))
+                        Modifier.align(Alignment.TopEnd).padding(end = (WalletContentMargin * scale).dp)
+                            .offset(y = (764 * scale).dp).then(flash))
                 }
             }
             WalletCurrencyOverlay(currencyMenu, walletBounds, wallet, changeWallet, Modifier.matchParentSize())
@@ -393,7 +394,7 @@ private fun WalletAmount(
 @Composable
 private fun WalletRecipient(wallet: PaymentWallet, menu: WalletCurrencyMenuState, scale: Float, modifier: Modifier) {
     Row(
-        modifier.padding(start = (20 * scale).dp, end = (12 * scale).dp),
+        modifier.padding(horizontal = (WalletContentMargin * scale).dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -421,7 +422,7 @@ private fun WalletKeypad(scale: Float, onKey: (Char) -> Unit, modifier: Modifier
         walletKeyRows.forEachIndexed { row, symbols ->
             symbols.forEachIndexed { column, symbol ->
                 Box(Modifier.offset(
-                    x = ((22.0392f + column * 131.667f) * scale).dp,
+                    x = ((WalletContentMargin + column * WalletKeyColumnPitch) * scale).dp,
                     y = (row * rowPitch * scale).dp,
                 )) {
                     WalletKey(symbol, scale, index = row * symbols.length + column) { onKey(symbol) }

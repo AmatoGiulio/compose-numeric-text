@@ -56,7 +56,10 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
-private const val KeyWidth = 105.588f
+// Three keys and two gaps span the 380-unit content width, so the keypad lines up with the pay button.
+internal const val WalletKeyGap = 12f
+private const val KeyWidth = (380f - 2 * WalletKeyGap) / 3
+internal const val WalletKeyColumnPitch = KeyWidth + WalletKeyGap
 private const val PillHeight = 85.79f
 private const val CookieSize = 101.05f
 internal const val WalletKeyRowPitch = 96f
