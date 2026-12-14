@@ -19,14 +19,14 @@ import com.numerictext.compose.animateNumericText
 import java.math.BigDecimal
 
 @Composable
-internal fun WalletBalanceIndicator(wallet: PaymentWallet, remaining: BigDecimal, scale: Float) {
+internal fun WalletBalanceIndicator(wallet: PaymentWallet, remaining: BigDecimal, scale: Float, ink: Color = Color.Black) {
     val balance = remember(remaining, wallet) { wallet.formatBalance(remaining) }
     val color = animateColorAsState(
-        if (remaining.signum() < 0) MaterialTheme.colorScheme.error else Color.Black,
+        if (remaining.signum() < 0) MaterialTheme.colorScheme.error else ink,
         label = "Balance label color",
     )
     Row(horizontalArrangement = Arrangement.spacedBy((5 * scale).dp), verticalAlignment = Alignment.CenterVertically) {
-        Text("Available balance", fontFamily = walletTextFont, fontSize = (16 * scale).sp, color = Color.Black)
+        Text("Available balance", fontFamily = walletTextFont, fontSize = (16 * scale).sp, color = ink)
         NumericText(
             balance, Modifier.animateNumericText(wallet.locale, responsive = true),
             style = TextStyle(

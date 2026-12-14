@@ -55,7 +55,10 @@ import androidx.compose.ui.res.imageResource
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontVariation
@@ -193,15 +196,13 @@ internal fun PaymentScreen(onBack: () -> Unit) {
             WalletFrame { scale, landscape ->
                 if (landscape) {
                     WalletHeader(scale, onBack, showBalance, Modifier.width((272 * scale).dp))
-                    WalletBalance(wallet, remaining, rateStatus, scale,
-                        Modifier.offset(y = (262 * scale).dp).width((272 * scale).dp))
+                    WalletBalance(wallet, remaining, rateStatus, scale, Modifier.walletBalancePlace(scale, landscape))
                     WalletRecipient(wallet, currencyMenu, scale,
                         Modifier.offset(y = (309 * scale).dp).width((272 * scale).dp))
                     WalletKeypad(scale, typeKey, Modifier.offset(x = (288 * scale).dp, y = (4 * scale).dp))
                 } else {
                     WalletHeader(scale, onBack, showBalance, Modifier.fillMaxWidth())
-                    WalletBalance(wallet, remaining, rateStatus, scale,
-                        Modifier.offset(y = (211 * scale).dp).fillMaxWidth())
+                    WalletBalance(wallet, remaining, rateStatus, scale, Modifier.walletBalancePlace(scale, landscape))
                     WalletRecipient(wallet, currencyMenu, scale,
                         Modifier.offset(y = (282 * scale).dp).fillMaxWidth())
                     WalletKeypad(scale, typeKey, Modifier.offset(y = (360 * scale).dp), rowPitch = 97.8f)
@@ -245,7 +246,7 @@ internal fun PaymentScreen(onBack: () -> Unit) {
             enter = receiptFade,
             exit = fadeOut(tween(250)),
         ) {
-            WalletConfirmation(opaque = !hold.darkens) {
+            WalletConfirmation(wallet, remaining, opaque = !hold.darkens) {
                 balance = settledBalance ?: balance
                 settledBalance = null
                 draft = "0"
@@ -267,8 +268,14 @@ internal fun PaymentScreen(onBack: () -> Unit) {
                 enter = receiptFade + slideInVertically(receiptSlide) { -it },
                 exit = fadeOut(tween(250)),
             ) {
-                Text("Payment sent", fontFamily = walletTextFont, fontSize = (18 * scale).sp, textAlign = TextAlign.Center,
-                    color = WalletSurface.copy(alpha = .72f))
+                Text(
+                    buildAnnotatedString {
+                        append("Sent to ")
+                        withStyle(SpanStyle(WalletSurface, fontWeight = FontWeight.SemiBold)) { append("Alex") }
+                    },
+                    fontFamily = walletTextFont, fontSize = (18 * scale).sp, textAlign = TextAlign.Center,
+                    color = WalletSurface.copy(alpha = .72f),
+                )
             }
         }
         Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).onGloballyPositioned { walletBounds = it }) {
@@ -288,6 +295,9 @@ private fun WalletFrame(modifier: Modifier = Modifier, content: @Composable BoxS
         Box(Modifier.align(Alignment.Center).size((width * scale).dp, (height * scale).dp)) { content(scale, landscape) }
     }
 }
+
+private fun Modifier.walletBalancePlace(scale: Float, landscape: Boolean): Modifier =
+    if (landscape) offset(y = (262 * scale).dp).width((272 * scale).dp) else offset(y = (211 * scale).dp).fillMaxWidth()
 
 /** The one spot for the screen's main action, so Continue and Done share the same bounds. */
 private fun Modifier.walletActionPlace(scale: Float, landscape: Boolean): Modifier {
@@ -317,7 +327,7 @@ private fun WalletRollingWord(word: String, style: TextStyle, rollsIn: Boolean, 
 }
 
 @Composable
-private fun WalletConfirmation(opaque: Boolean, onDone: () -> Unit) {
+private fun WalletConfirmation(wallet: PaymentWallet, remaining: BigDecimal?, opaque: Boolean, onDone: () -> Unit) {
     // The wave behind is the page background; without the shader a plain night fill stands in.
     Box(
         Modifier.fillMaxSize()
@@ -325,6 +335,12 @@ private fun WalletConfirmation(opaque: Boolean, onDone: () -> Unit) {
             .clickable(interactionSource = null, indication = null) {},
     ) {
         WalletFrame { scale, landscape ->
+            // The receipt is the same screen after the light: the balance returns exactly where it was.
+            if (remaining != null) {
+                Box(Modifier.walletBalancePlace(scale, landscape), contentAlignment = Alignment.TopCenter) {
+                    WalletBalanceIndicator(wallet, remaining, scale, WalletSurface)
+                }
+            }
             Button(
                 onClick = onDone,
                 modifier = Modifier.walletActionPlace(scale, landscape),
