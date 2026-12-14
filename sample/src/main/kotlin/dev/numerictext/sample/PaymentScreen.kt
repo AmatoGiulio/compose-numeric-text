@@ -28,12 +28,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.BlurEffect
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -70,6 +73,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDirection
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
@@ -269,7 +273,7 @@ internal fun PaymentScreen(onBack: () -> Unit) {
                 Modifier.offset(y = (top * scale).dp).then(width).onGloballyPositioned {
                     val host = hold.surfaceCoordinates
                     if (host?.isAttached == true) amountY = host.localBoundingBoxOf(it).center.y / host.size.height
-                }, fontSize = if (landscape) 74f else 86f)
+                }.walletWrapped(9.dp, WalletSurface) { if (hold.darkens) walletWrap(hold.waveLevel, 1.28f) else 0f }, fontSize = if (landscape) 74f else 86f)
             AnimatedVisibility(
                 receipt, Modifier.offset(y = ((top - 20) * scale).dp).then(width),
                 enter = receiptLine,
@@ -306,7 +310,8 @@ internal fun PaymentScreen(onBack: () -> Unit) {
                     settledBalance = null
                     draft = "0"
                 },
-                hold, scale, Modifier.walletActionPlace(scale, landscape),
+                hold, scale, Modifier.walletActionPlace(scale, landscape)
+                    .walletWrapped(11.dp, WalletSoftAccent) { if (hold.darkens) walletWrap(hold.waveLevel, 1.4f) else 0f },
             )
         }
         Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).onGloballyPositioned { walletBounds = it }) {
@@ -325,6 +330,26 @@ private fun WalletFrame(modifier: Modifier = Modifier, content: @Composable BoxS
         val scale = if (landscape) minOf(fit, 1f) else fit
         Box(Modifier.align(Alignment.Center).size((width * scale).dp, (height * scale).dp)) { content(scale, landscape) }
     }
+}
+
+/**
+ * How deep in the light something is: it closes in as the hold completes, and lets go from the level [until],
+ * where the returning wave uncovers that part of the screen.
+ */
+private fun walletWrap(level: Float, until: Float): Float {
+    fun ease(t: Float) = t.coerceIn(0f, 1f).let { it * it * (3f - 2f * it) }
+    return ease((level - .94f) / .16f) * (1f - ease((level - until) / .16f))
+}
+
+/** Softens content and steeps it in [light] while the flash holds it, without moving it or taking it away. */
+private fun Modifier.walletWrapped(softness: Dp, light: Color, amount: () -> Float): Modifier = graphicsLayer {
+    val radius = softness.toPx() * amount()
+    renderEffect = if (radius > .5f) BlurEffect(radius, radius, TileMode.Decal) else null
+    compositingStrategy = if (radius > .5f) CompositingStrategy.Offscreen else CompositingStrategy.Auto
+}.drawWithContent {
+    drawContent()
+    val steep = .7f * amount()
+    if (steep > 0f) drawRect(light, alpha = steep, blendMode = BlendMode.SrcAtop)
 }
 
 private fun Modifier.walletBalancePlace(scale: Float, landscape: Boolean): Modifier =
