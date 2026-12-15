@@ -10,13 +10,13 @@ Keep `google()` and `mavenCentral()` in `dependencyResolutionManagement.reposito
 
 ```kotlin
 dependencies {
-    implementation("io.github.amatogiulio:compose-numeric-text:0.1.0")
+    implementation("io.github.amatogiulio:compose-numeric-text:0.2.0")
 }
 ```
 
 ### Install from GitHub Releases
 
-To install from a local Maven repository, download and extract `compose-numeric-text-0.1.0-maven.zip` from [GitHub Releases](https://github.com/AmatoGiulio/compose-numeric-text/releases). Add the extracted directory containing `io/` to `dependencyResolutionManagement.repositories` and use the same dependency coordinates.
+To install from a local Maven repository, download and extract `compose-numeric-text-0.2.0-maven.zip` from [GitHub Releases](https://github.com/AmatoGiulio/compose-numeric-text/releases). Add the extracted directory containing `io/` to `dependencyResolutionManagement.repositories` and use the same dependency coordinates.
 
 ```kotlin
 maven { url = uri("/absolute/path/to/extracted-repository") }

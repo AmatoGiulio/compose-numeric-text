@@ -44,7 +44,7 @@ publishing {
         register<MavenPublication>("release") {
             groupId = "io.github.amatogiulio"
             artifactId = "compose-numeric-text"
-            version = "0.1.0"
+            version = "0.2.0"
             artifact(apiDocs)
             afterEvaluate { from(components["release"]) }
             pom {
